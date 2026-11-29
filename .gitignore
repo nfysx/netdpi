@@ -1,0 +1,32 @@
+# ---- 构建产物 ----
+dist/
+out/
+windows/out/
+linux/out/
+target/
+*.class
+windows/src_list.txt
+linux/src_list.txt
+
+# ---- 运行时数据（基线、审计日志、临时抓包） ----
+data/
+selftest.log
+*.log
+
+# ---- 生成物与中间文件 ----
+docs/_pdf/
+docsrc/__pycache__/
+*.pyc
+
+# ---- 抓包样本：保留 demo 供开箱回放，其它不入库 ----
+samples/*.pcap
+samples/*.pcapng
+!samples/demo.pcap
+
+# ---- IDE / 系统 ----
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini

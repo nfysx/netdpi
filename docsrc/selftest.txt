@@ -1,0 +1,35 @@
+﻿== 自检（固化演示流量 350 帧）==
+识别到的应用协议 : [DNS, TCP, HTTP, TLS, FTP, TLS-in-TLS, DATA]
+含 HTTP Host 的包: 40
+含 TLS SNI 的包  : 70
+含 JA3 / JA4 的包: 70 / 70  样例 JA4 = t13d0606h2_db2546af4a66_0b4c29ebcd53
+DNS 报文         : 40
+明文凭据命中     : 11
+DNS 隧道标记     : 10
+加密流量标签     : [ECH, FRAG_HELLO, TLS_IN_TLS, HIGH_ENTROPY, DOH]
+触发告警规则     : [CLEARTEXT_CRED, DNS_TUNNEL, ECH_ESNI, FRAGMENTED_HELLO, ENCAPSULATED_TLS, HIGH_ENTROPY_TRAFFIC, DOH_TRAFFIC, KEYWORD_HIT, PORT_SCAN]
+
+== 模糊查询自测 ==
+  hex:16 03 01                       命中   5 条   top #349 score=1.00  十六进制
+  host:*.demo-lab.test               命中   5 条   top #340 score=1.00  host=*.demo-lab.test
+  entropy>7.2                        命中   5 条   top #348 score=1.00  entropy>7.2
+  re:"GET /admin"                    命中   5 条   top #323 score=1.00  正则/GET /admin/
+  ~"GET /admin/login"                命中   5 条   top #323 score=1.00  相似“GET /admin/login”
+  ip:10.0.0.0/24 and port:443        命中   5 条   top #349 score=1.00  ip=10.0.0.0 & port=443
+  app:TLS -port:80                   命中   5 条   top #349 score=1.00  app=TLS & 非 port=80
+
+样例 DPI 摘要:
+  #1   UDP   DNS    DNS 查询 www.demo-lab.test A
+  #2   UDP   DNS    DNS 响应 www.demo-lab.test A  → 93.184.216.34
+  #6   TCP   HTTP   GET /index.html  Host: www.demo-lab.test
+  #7   TCP   HTTP   HTTP 200 text/html; charset=utf-8  Host: www.demo-lab.test
+  #8   TCP   HTTP   GET /admin/login?user=admin&password=123456  Host: intranet.demo-lab.test
+  #11  TCP   TLS    TLS ClientHello SNI=secure.demo-lab.test [TLS1.3]
+  #12  TCP   TLS    TLS ServerHello 协商 TLS1.2 / TLS_AES_128_GCM_SHA256
+  #14  TCP   FTP    FTP USER admin..
+  #15  TCP   FTP    FTP PASS admin123..
+  #16  UDP   DNS    DNS 查询 aGVsbG8td29ybGQtdGhpcy1pcy1hLXR1bm5lbA.tunnel.demo-lab.test A
+  #17  UDP   DNS    DNS 响应 aGVsbG8td29ybGQtdGhpcy1pcy1hLXR1bm5lbA.tunnel.demo-lab.test A  → 127.0.0.1
+  #25  TCP   TLS    TLS ClientHello SNI=ech.demo-lab.test [TLS1.3]
+
+[PASS] 包检测 / 深度包检测 / 加密流量识别 / 模糊查询 / 告警 全部命中

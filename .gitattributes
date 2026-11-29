@@ -1,0 +1,14 @@
+# 统一换行：仓库内一律 LF，检出到 Windows 时批处理保持 CRLF
+* text=auto eol=lf
+
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.sh   text eol=lf
+
+# 二进制：不要做换行转换与 diff
+*.png   binary
+*.jpg   binary
+*.pcap  binary
+*.pcapng binary
+*.docx  binary
+*.jar   binary

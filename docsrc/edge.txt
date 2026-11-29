@@ -1,0 +1,45 @@
+﻿  [ok]   HTTP 管道化两条请求 → msgCount=2
+  [ok]   HTTP 第二条请求被正确解析
+  [ok]   HTTP 第二条请求 Host 正确
+  [ok]   HTTP 带实体后继续解析下一条
+  [ok]   HTTP chunked 不误判为下一条消息
+  [ok]   HTTP 204 忽略 Content-Length
+  [ok]   TLS ClientHello 可解析
+  [ok]   TLS SNI 提取正确
+  [ok]   TLS ALPN 提取正确
+  [ok]   TLS 非 ECH
+  [ok]   JA4 格式合法
+  [ok]   JA3 为 32 位十六进制
+  [ok]   ECH 扩展被识别
+  [ok]   ECH 仍能取到 SNI（本用例为明文 SNI）
+  [ok]   分片 ClientHello 被标记 fragmented
+  [ok]   截断的 ClientHello 不抛异常
+  [ok]   截断时如实报告错误或空 SNI
+  [ok]   DNS 查询名解析
+  [ok]   DNS 应答地址解析
+  [ok]   DNS 应答标记 response
+  [ok]   DNS 压缩指针自环不挂死（0ms）
+  [ok]   DNS 自环时不产生伪造域名
+  [ok]   重组：乱序到达后按序交付
+  [ok]   重组：重传不重复交付
+  [ok]   重组：SYN 之后数据不卡住
+  [ok]   查询：子串命中
+  [ok]   查询：十六进制掩码命中
+  [ok]   查询：CIDR /24 命中
+  [ok]   查询：CIDR /0 命中所有 IPv4
+  [ok]   查询：CIDR 不匹配
+  [ok]   查询：域名后缀匹配
+  [ok]   查询：通配域名
+  [ok]   查询：取反排除
+  [ok]   查询：取反命中即排除
+  [ok]   查询：or 分组
+  [ok]   查询：相似度命中
+  [ok]   查询：熵阈值（明文不足）
+  [ok]   查询：非法正则被拒绝
+  [ok]   查询：非法 hex 被拒绝
+  [ok]   JSON 转义后可被扁平解析回原值
+  [ok]   JSON 数字/布尔
+  [ok]   IPv6 零压缩正确（2001:db8::1）
+
+边界用例：42 通过 / 0 失败
+[PASS] 全部边界用例符合预期
