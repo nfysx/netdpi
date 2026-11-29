@@ -69,7 +69,7 @@ chmod +x linux/*.sh && linux/build.sh && linux/run.sh
 | 模式 | 说明 | 前提 |
 | --- | --- | --- |
 | 实时网卡 | 通过 `dumpcap`（Windows/Npcap）或 `tcpdump`（Linux）把原始帧以 pcap 流写到标准输出，Java 端自己解析 | 抓包工具 + 权限 |
-| pcap 文件 | 回放任意 `pcap` / `pcapng` 文件（Wireshark 抓的也行），自动完成全量 DPI 分析 | 无 |
+| pcap 文件 | 在界面直接**上传** `.pcap` / `.pcapng`（浏览器选文件 → `POST /api/upload` 落盘到 `data/uploads/`），服务端回放并完成全量 DPI 分析；也可点“用样例”回放内置样本 | 无 |
 
 **实时抓包怎么做**
 
@@ -157,7 +157,7 @@ netdpi/
 ├─ tools/stub-tool.bat          攻击侧自检用的测试桩（不产生任何流量）
 ├─ windows/                     build / run / run-live / run-file / test 脚本
 ├─ linux/                       build / run / run-live / run-file / test 脚本
-├─ data/                        运行时生成：baseline.tsv、offense-audit.log（不入库）
+├─ data/                        运行时生成：baseline.tsv、offense-audit.log、uploads/（上传的 pcap，不入库）
 ├─ pom.xml                      可选用 Maven 打包（零依赖）
 ├─ LICENSE                      MIT 许可证
 ├─ RELEASE-NOTES.md             发布说明（各附件的区别、开箱即用步骤）

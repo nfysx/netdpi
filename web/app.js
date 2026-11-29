@@ -22,6 +22,8 @@
     lastAnalysis: null,
     lastError: '',
     lastErrorAt: 0,
+    uploadPath: '',
+    uploadName: '',
     queryHits: [],
     queryInfo: '',
     queryExpr: ''
@@ -214,9 +216,18 @@
 
     $('mode').addEventListener('change', () => {
       const m = $('mode').value;
-      $('ifaceWrap').hidden = m !== 'live';
-      $('fileWrap').hidden = m !== 'file';
-      if (m === 'file' && !$('file').value) $('file').value = 'samples/demo.pcap';
+      syncFileWrap(m);
+    });
+
+    $('file').addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) uploadPcap(f);
+    });
+
+    $('btnSampleFile').addEventListener('click', () => {
+      state.uploadPath = 'samples/demo.pcap';
+      state.uploadName = 'demo.pcap（内置样例）';
+      showFileInfo('使用内置样例 samples/demo.pcap，无需上传');
     });
 
     $('btnStart').addEventListener('click', startCapture);
@@ -289,11 +300,16 @@
   }
 
   async function startCapture() {
+    const mode = $('mode').value;
+    if (mode === 'file' && !state.uploadPath) {
+      notice('请先选择一个 .pcap / .pcapng 文件上传，或点「用样例」回放内置样本', true);
+      return;
+    }
     const body = {
-      mode: $('mode').value,
+      mode,
       iface: $('iface').value || '',
       filter: $('filter').value || '',
-      file: $('file').value || ''
+      file: state.uploadPath || ''
     };
     const r = await api('/api/start', { method: 'POST', body: JSON.stringify(body) });
     if (r.error) { notice(r.error, true); return; }
@@ -309,16 +325,76 @@
     const s = state.status || {};
     const m = s.mode || 'live';
     $('mode').value = m;
-    $('ifaceWrap').hidden = m !== 'live';
-    $('fileWrap').hidden = m !== 'file';
-    if (m === 'file') {
-      if (s.file) $('file').value = s.file;
-      else if (!$('file').value) $('file').value = 'samples/demo.pcap';
+    syncFileWrap(m);
+    if (m === 'file' && s.file) {
+      state.uploadPath = s.file;
+      showFileInfo('服务端当前文件：' + baseName(s.file));
     }
     if (m === 'live' && s.iface) {
       const opt = Array.from($('iface').options).find((o) => o.value === String(s.iface));
       if (opt) $('iface').value = opt.value;
     }
+  }
+
+  function syncFileWrap(mode) {
+    const isFile = mode === 'file';
+    $('ifaceWrap').hidden = mode !== 'live';
+    $('fileWrap').hidden = !isFile;
+    $('btnSampleFile').hidden = !isFile;
+    if (!isFile) $('fileInfo').hidden = true;
+  }
+
+  function baseName(p) {
+    return String(p || '').replace(/\\/g, '/').split('/').pop();
+  }
+
+  function showFileInfo(text) {
+    const el = $('fileInfo');
+    el.hidden = false;
+    el.textContent = text;
+  }
+
+  /** 上传 pcap / pcapng：用 XHR 拿进度，成功后把服务端路径记到 state.uploadPath。 */
+  function uploadPcap(file) {
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.pcap') && !lower.endsWith('.pcapng')) {
+      notice('只支持 .pcap / .pcapng 文件', true);
+      return;
+    }
+    showFileInfo('上传中 0% · ' + file.name + '（' + fmtSize(file.size) + '）');
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload?name=' + encodeURIComponent(file.name));
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) {
+        const pct = Math.round((e.loaded / e.total) * 100);
+        showFileInfo('上传中 ' + pct + '% · ' + file.name + '（' + fmtSize(file.size) + '）');
+      }
+    };
+    xhr.onload = () => {
+      let r = {};
+      try { r = JSON.parse(xhr.responseText || '{}'); } catch (err) { r = { error: '返回不是 JSON' }; }
+      if (xhr.status !== 200 || r.error) {
+        showFileInfo('上传失败：' + (r.error || ('HTTP ' + xhr.status)));
+        notice(r.error || ('上传失败 HTTP ' + xhr.status), true);
+        return;
+      }
+      state.uploadPath = r.file;
+      state.uploadName = r.name;
+      showFileInfo('已上传：' + r.name + '（' + fmtSize(r.size) + '，' + r.format + '）');
+      notice('');
+    };
+    xhr.onerror = () => {
+      showFileInfo('上传失败：网络错误');
+      notice('上传失败：网络错误', true);
+    };
+    xhr.send(file);
+  }
+
+  function fmtSize(n) {
+    if (!n && n !== 0) return '-';
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1024 / 1024).toFixed(1) + ' MB';
   }
 
   // ----------------------------------------------------------- 渲染调度
@@ -703,7 +779,7 @@
     const body = { module: id };
     if (action === 'start') {
       const iface = ($('iface') && $('iface').value) || '13';
-      Object.assign(body, { iface, file: ($('file') && $('file').value) || 'samples/demo.pcap' });
+      Object.assign(body, { iface, file: state.uploadPath || 'samples/demo.pcap' });
     }
     const r = await api('/api/offense/' + action, { method: 'POST', body: JSON.stringify(body) });
     notice(r.message || (r.ok ? '已执行' : '执行失败'), !r.ok);

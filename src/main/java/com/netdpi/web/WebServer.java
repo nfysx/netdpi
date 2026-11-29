@@ -66,6 +66,11 @@ public final class WebServer implements Closeable {
         return t;
     });
 
+    /** 上传上限：256 MB（pcap 常见几十兆，超过就不再接受）。 */
+    private static final long MAX_UPLOAD_BYTES = 256L * 1024 * 1024;
+    /** 上传文件保留数量（超出按时间清理最旧的）。 */
+    private static final int MAX_UPLOADS = 20;
+
     private final Engine engine;
     private final String host;
     private final int port;
@@ -248,6 +253,8 @@ public final class WebServer implements Closeable {
         Map<String, String> headers = new LinkedHashMap<>();
         byte[] body = new byte[0];
         Map<String, String> query = new LinkedHashMap<>();
+        /** 上传请求落盘后的临时文件（仅 /api/upload 使用）。 */
+        java.nio.file.Path upload;
     }
 
     private static final class Resp {
@@ -273,6 +280,98 @@ public final class WebServer implements Closeable {
             r.status = code;
             r.body = ("{\"error\":" + Json.write(msg) + "}").getBytes(StandardCharsets.UTF_8);
             return r;
+        }
+    }
+
+    /**
+     * 接收浏览器上传的 pcap / pcapng：请求体已由 readRequest 落到临时文件，
+     * 这里只做「扩展名 + 文件头」双重校验，再移到 data/uploads 下并返回路径。
+     */
+    private Resp handleUpload(Req req) {
+        if (!"POST".equals(req.method)) return Resp.error(405, "上传需要 POST 请求");
+        if (req.upload == null) {
+            return Resp.error(400, "没有收到文件内容（可能超过 256 MB 限制）");
+        }
+        String raw = req.query.getOrDefault("name", "upload.pcap");
+        String name = raw.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t]", "_").trim();
+        if (name.isEmpty()) name = "upload.pcap";
+        String lower = name.toLowerCase(Locale.ROOT);
+        boolean pcapngWanted = lower.endsWith(".pcapng");
+        if (!lower.endsWith(".pcap") && !pcapngWanted) {
+            deleteQuietly(req.upload);
+            return Resp.error(400, "只支持 .pcap / .pcapng 文件");
+        }
+        String format;
+        try {
+            byte[] head = new byte[4];
+            try (InputStream in = Files.newInputStream(req.upload)) {
+                int n = in.read(head);
+                if (n < 4) {
+                    deleteQuietly(req.upload);
+                    return Resp.error(400, "文件太小，不是有效的抓包文件");
+                }
+            }
+            int magic = ((head[0] & 0xff) << 24) | ((head[1] & 0xff) << 16) | ((head[2] & 0xff) << 8) | (head[3] & 0xff);
+            if (magic == 0x0a0d0d0a) {
+                format = "pcapng";
+            } else if (magic == 0xa1b2c3d4 || magic == 0xd4c3b2a1
+                    || magic == 0xa1b23c4d || magic == 0x4d3cb2a1) {
+                format = "pcap";
+            } else {
+                deleteQuietly(req.upload);
+                return Resp.error(400, "文件头不是 pcap/pcapng，请确认选择的是抓包文件");
+            }
+        } catch (IOException e) {
+            deleteQuietly(req.upload);
+            return Resp.error(500, "读取上传文件失败：" + e.getMessage());
+        }
+
+        try {
+            Path dir = Paths.get("data", "uploads");
+            Files.createDirectories(dir);
+            Path target = dir.resolve(System.currentTimeMillis() + "-" + name).normalize();
+            if (!target.startsWith(dir.normalize())) {
+                deleteQuietly(req.upload);
+                return Resp.error(400, "文件名不合法");
+            }
+            Files.move(req.upload, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            pruneUploads(dir);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("file", target.toString().replace('\\', '/'));
+            out.put("name", name);
+            out.put("size", Files.size(target));
+            out.put("format", format);
+            return Resp.json(out);
+        } catch (IOException e) {
+            deleteQuietly(req.upload);
+            return Resp.error(500, "保存上传文件失败：" + e.getMessage());
+        }
+    }
+
+    private static void deleteQuietly(Path p) {
+        try {
+            if (p != null) Files.deleteIfExists(p);
+        } catch (IOException ignore) {
+        }
+    }
+
+    /** 只保留最近 MAX_UPLOADS 个上传文件，避免 data/uploads 无限增长。 */
+    private static void pruneUploads(Path dir) {
+        try (var stream = Files.list(dir)) {
+            List<Path> files = new ArrayList<>();
+            stream.filter(Files::isRegularFile).forEach(files::add);
+            if (files.size() <= MAX_UPLOADS) return;
+            files.sort((a, b) -> {
+                try {
+                    return Long.compare(Files.getLastModifiedTime(a).toMillis(),
+                            Files.getLastModifiedTime(b).toMillis());
+                } catch (IOException e) {
+                    return 0;
+                }
+            });
+            for (int i = 0; i < files.size() - MAX_UPLOADS; i++) deleteQuietly(files.get(i));
+        } catch (IOException ignore) {
         }
     }
 
@@ -317,15 +416,31 @@ public final class WebServer implements Closeable {
             len = Integer.parseInt(r.headers.getOrDefault("content-length", "0").trim());
         } catch (NumberFormatException ignore) {
         }
-        if (len > 0 && len < 1_000_000) {
-            byte[] body = new byte[len];
-            int off = 0;
-            while (off < len) {
-                int n = in.read(body, off, len - off);
-                if (n < 0) break;
-                off += n;
+        if (len > 0) {
+            if ("/api/upload".equals(r.path) && len <= MAX_UPLOAD_BYTES) {
+                // 上传直接落盘，避免把几十兆的 pcap 读进堆
+                r.upload = Files.createTempFile("netdpi-upload-", ".bin");
+                try (OutputStream os = Files.newOutputStream(r.upload)) {
+                    byte[] buf = new byte[64 * 1024];
+                    long left = len;
+                    while (left > 0) {
+                        int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+                        if (n < 0) break;
+                        os.write(buf, 0, n);
+                        left -= n;
+                    }
+                    if (left > 0) throw new IOException("上传数据被截断");
+                }
+            } else if (len < 1_000_000) {
+                byte[] body = new byte[len];
+                int off = 0;
+                while (off < len) {
+                    int n = in.read(body, off, len - off);
+                    if (n < 0) break;
+                    off += n;
+                }
+                r.body = body;
             }
-            r.body = body;
         }
         if (!r.rawQuery.isEmpty()) {
             for (String kv : r.rawQuery.split("&")) {
@@ -484,6 +599,9 @@ public final class WebServer implements Closeable {
                 case "/api/alerts" -> {
                     int limit = intParam(req, "limit", 200, 1, 1000);
                     return Resp.json(engine.alertList(limit));
+                }
+                case "/api/upload" -> {
+                    return handleUpload(req);
                 }
                 case "/api/interfaces" -> {
                     return Resp.json(interfaceList());
