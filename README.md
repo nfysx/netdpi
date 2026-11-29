@@ -94,7 +94,7 @@ java -cp windows\out com.netdpi.tools.SelfTest         :: 自检（不依赖网�
 
 ---
 
-## 2. 界面（七个页面）
+## 2. 界面
 
 | 页面 | 内容 |
 | --- | --- |
@@ -167,7 +167,7 @@ netdpi/
 └─ README.md
 ```
 
-## 4. 实现要点（答辩可讲的技术细节）
+## 4. 实现要点
 
 ### 4.1 包检测：逐层解析
 
@@ -222,7 +222,7 @@ Java 端用自己写的 `PcapReader` 解析。于是：零本地依赖、Windows
 
 ---
 
-## 5. 文档
+## 5. 文档 —— 这个是方便我实践课进行讲解一同放入的
 
 | 文档 | 内容 | 位置 |
 | --- | --- | --- |
@@ -259,7 +259,7 @@ java -cp windows\out com.netdpi.Main --baseline-warmup 0 --baseline-min 0   # �
 
 ## 7. 攻击侧模块（需 --offense）
 
-检测是主线，但把"要加主动能力时接哪里"显式留了出来，代码在 `com.netdpi.offense`：
+代码在 `com.netdpi.offense`：
 
 | 模块 id | 名称 | 风险 | 状态 |
 | --- | --- | --- | --- |
@@ -305,7 +305,7 @@ curl -X POST localhost:8770/api/offense/stop  -d '{"module":"packet-replay"}'
 ≥8 分打 `PROXY_SUSPECT` 标签并触发 `ENCRYPTED_TUNNEL` 高危告警；单项特征各自也有独立告警
 （`ECH_ESNI`、`ENCAPSULATED_TLS`、`HIGH_ENTROPY_TRAFFIC`、`FRAGMENTED_HELLO`、`DOH_TRAFFIC`、`KEYWORD_HIT`）。
 
-**局限（必须写进报告）**：完全随机填充且做了流量整形的隧道无法仅凭被动特征识别；
+**局限**：完全随机填充且做了流量整形的隧道无法仅凭被动特征识别；
 TLS 1.3 之后证书链不可见；ECH 普及后 SNI 会彻底消失，只能退化到 JA4 + 行为特征；
 本项目未做证书解析（Subject/CN/有效期）与主动探测（active probing）——后者属于攻击性手段，刻意不做。
 
@@ -419,32 +419,3 @@ BPF 过滤（实时模式）或页面左上角搜索框（客户端过滤，支�
 样例抓包（`samples/demo.pcap`）与测试流量均由脚本合成，不含任何真实用户数据。
 
 ---
-
-## 14. 发布到 GitHub
-
-仓库已按"源码 + 脚本 + 文档"整理好，`.gitignore` 排除了编译产物（`out/`、`target/`）、
-运行时数据（`data/`）、中间文件（`docs/_pdf/`、`__pycache__`）与其它抓包样本，
-`.gitattributes` 固定了换行（`.bat` 检出为 CRLF，其余 LF），换机器不会产生整文件 diff。
-
-```bash
-cd netdpi
-git init
-git add .
-git commit -m "NetDPI: 纯 Java 流量检测与 DPI 实验系统（含 web 前端、三份文档、四套检查工具）"
-git branch -M main
-git remote add origin git@github.com:<用户名>/netdpi.git
-git push -u origin main
-```
-
-上传前自查：
-
-| 检查 | 命令 | 期望 |
-| --- | --- | --- |
-| 没有编译产物 | `git status --short` | 不应出现 `out/`、`*.class` |
-| 没有运行时数据 | 同上 | 不应出现 `data/`、`*.log` |
-| 样例抓包在库 | `git ls-files samples` | 只有 `samples/demo.pcap` |
-| 脚本换行正确 | `git ls-files --eol windows/run.bat` | `w/crlf` |
-| 大文件可控 | — | 仓库约 1.2 MB（主要是文档与图） |
-
-许可证：已附带 MIT（`LICENSE`），README 顶部有徽章。发布 Releases 时把 `dist/` 下的三个压缩包
-与 `SHA256SUMS.txt` 一起上传即可。
