@@ -210,6 +210,7 @@ def build(pages=None, out=None):
         ["/api/stop", "POST", "停止采集", "写操作强制 POST，否则 405"],
         ["/api/clear", "POST", "清空数据", "重置状态与统计"],
         ["/api/sample", "GET", "生成测试 pcap", "写入 samples/demo.pcap（测试/答辩用）"],
+        ["/api/upload", "POST", "上传 pcap/pcapng", "请求体为文件字节（≤256 MB），落盘 data/uploads 并返回路径"],
         ["/ws", "GET(Upgrade)", "WebSocket", "推送 packets / alert / tick"],
     ], widths=[3.6, 2.4, 4.2, 5.2], cap="表 3-6  HTTP 接口", size=8.5, center_cols=[0, 1])
 

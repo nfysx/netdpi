@@ -43,8 +43,10 @@
           <select id="iface"></select>
         </label>
         <label id="fileWrap" hidden>pcap 文件
-          <input id="file" placeholder="例如 samples/demo.pcap">
+          <input type="file" id="file" accept=".pcap,.pcapng">
         </label>
+        <span id="fileInfo" class="fileinfo" hidden></span>
+        <button class="btn" id="btnSampleFile" hidden title="不用上传，直接回放内置样例">用样例</button>
         <label id="filterWrap">BPF 过滤
           <input id="filter" placeholder="例如 tcp port 80">
         </label>
@@ -298,7 +300,7 @@
           <table>
             <tr><th>模式</th><th>说明</th><th>依赖</th></tr>
               <tr><td><code>实时网卡</code></td><td>调用 dumpcap（Windows 装 Npcap 或 Wireshark）或 tcpdump（Linux）抓本机网卡</td><td>抓包工具 + 权限</td></tr>
-            <tr><td><code>pcap 文件</code></td><td>回放 <code>samples/demo.pcap</code> 或任意 Wireshark 抓包文件</td><td>无</td></tr>
+            <tr><td><code>pcap 文件</code></td><td>在顶栏选择 <code>.pcap / .pcapng</code> 文件上传后回放（也可点“用样例”直接回放内置样本，无需上传）</td><td>无</td></tr>
           </table>
 
           <h2>实时抓包怎么开</h2>

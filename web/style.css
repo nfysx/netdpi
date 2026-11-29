@@ -441,3 +441,12 @@ canvas { width: 100%; display: block; }
 .ana-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }.relwrap { overflow-x: auto; max-width: 100%; }
 .relwrap table.rel { min-width: 640px; }
 .hint { font-size: 11px; color: #7f92a5; margin-top: 8px; line-height: 1.55; }
+
+/* ---- pcap 上传控件 ---- */
+.fileinfo { font-size: 11px; color: #7f92a5; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctl input[type="file"] { font-size: 11px; color: #9fb3c8; max-width: 200px; }
+.ctl input[type="file"]::file-selector-button {
+  background: #1b2a3a; color: #cbd5e1; border: 1px solid #2b3a4a; border-radius: 6px;
+  padding: 4px 10px; margin-right: 8px; cursor: pointer; font-size: 11px;
+}
+.ctl input[type="file"]::file-selector-button:hover { background: #22344a; }
