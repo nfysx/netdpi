@@ -1,12 +1,12 @@
 ﻿# NetDPI 发布打包脚本（Windows）
 # 用法： powershell -ExecutionPolicy Bypass -File release.ps1   （或双击 release.bat）
-# 产物： dist\NetDPI-1.0-windows-x64.zip / NetDPI-1.0-linux-x64.tar.gz / NetDPI-1.0-source.zip / SHA256SUMS.txt
+# 产物： dist\NetDPI-1.1-windows-x64.zip / NetDPI-1.1-linux-x64.tar.gz / NetDPI-1.1-source.zip / SHA256SUMS.txt
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-$ver = "1.0"
+$ver = "1.1"
 $name = "NetDPI-$ver"
 $dist = Join-Path $root "dist"
 $stage = Join-Path $dist "stage"

@@ -10,7 +10,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.netdpi</groupId>
   <artifactId>netdpi</artifactId>
-  <version>1.0</version>
+  <version>1.1</version>
   <packaging>jar</packaging>
   <name>NetDPI</name>
   <description>Java 流量检测与深度包检测实验系统</description>

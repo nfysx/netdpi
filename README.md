@@ -12,7 +12,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **不想编译？** 直接下载 Releases 里的 `NetDPI-1.0-windows-x64.zip` 或 `NetDPI-1.0-linux-x64.tar.gz`，
+> **不想编译？** 直接下载 Releases 里的 `NetDPI-1.1-windows-x64.zip` 或 `NetDPI-1.1-linux-x64.tar.gz`，
 > 解压后只需 JDK 17+，双击脚本即可运行（见 [下载发布包](#下载发布包releases)）。
 
 ---
@@ -38,9 +38,9 @@ Windows 双击 windows\run.bat 即可；Linux 首次需要 chmod +x linux/*.sh�
 
 | 附件 | 适用 | 说明 |
 | --- | --- | --- |
-| `NetDPI-1.0-windows-x64.zip` | Windows | 已编译 class + 批处理脚本，解压即用 |
-| `NetDPI-1.0-linux-x64.tar.gz` | Linux / macOS | 已编译 class + shell 脚本，解压后 `chmod +x linux/*.sh` |
-| `NetDPI-1.0-source.zip` | 改造 / 二次开发 | 完整源码 + 文档生成脚本 + 打包脚本 |
+| `NetDPI-1.1-windows-x64.zip` | Windows | 已编译 class + 批处理脚本，解压即用 |
+| `NetDPI-1.1-linux-x64.tar.gz` | Linux / macOS | 已编译 class + shell 脚本，解压后 `chmod +x linux/*.sh` |
+| `NetDPI-1.1-source.zip` | 改造 / 二次开发 | 完整源码 + 文档生成脚本 + 打包脚本 |
 | `SHA256SUMS.txt` | 校验 | `sha256sum -c SHA256SUMS.txt` |
 
 自己打包（改完代码后重新发布）：
