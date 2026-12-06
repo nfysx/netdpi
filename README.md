@@ -1,421 +1,292 @@
-# NetDPI · Java 流量检测与深度包检测实验系统
+# NetDPI
 
-> 这个项目的出现纯是因为**学校的java实践课程**才出现的，大量的使用了**AI**生成
+纯 Java 实现的**流量检测 / 深度包检测 / 加密流量分析**工具，自带一个零依赖的工业风 Web 界面，并附一套可审计的「攻击侧」模块，用于**验证检测规则是否真的会响**。
 
-一个**纯 Java、零第三方依赖**的网络流量检测程序：实时捕获网卡流量（或回放 pcap 文件），
-逐层解析协议完成**包检测（Packet Inspection）**，再对 TCP 流做重组、对应用层载荷做
-**深度包检测（DPI）**，最后用内置的 **Web 前端**（类网页样式）把结果实时可视化，并按规则产生安全告警。
+- **零第三方依赖**：只用 JDK 17+ 标准库（`--release 17`），前端不联网、不引 CDN。
+- **自己实现协议**：以太网 / VLAN / IPv4 / IPv6 / TCP / UDP / ICMP，HTTP/1.1 状态机，TLS ClientHello 解析（含 JA3/JA4、ECH、TLS-in-TLS、记录分片），DNS（含 DoH 域名、隧道特征），FTP 明文口令。
+- **可自证的分析**：每条告警都能落到具体报文号、字段与判定依据，预分析不调用模型、不联网。
+- **检测 ↔ 攻击闭环**：在报文详情里对选中的那条流直接发起扫描 / 重放 / 投毒 / 探测，输出实时镜像到网页终端。
 
-```
-采集(网卡/pcap 文件)  →  链路/网络/传输层解析  →  TCP 重组  →  应用层 DPI  →  统计/流表/告警  →  Web 实时推送
-```
-
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-
-> **不想编译？** 直接下载 Releases 里的 `NetDPI-1.1-windows-x64.zip` 或 `NetDPI-1.1-linux-x64.tar.gz`，
-> 解压后只需 JDK 17+，双击脚本即可运行（见 [下载发布包](#下载发布包releases)）。
+当前版本 **1.2**，代码约 1.1 万行（51 个 Java 文件 + 4 个前端文件）。
 
 ---
 
-## 1. 五分钟跑起来
+## 1. 快速开始
 
-前置：**JDK 17 或更高**（开发环境为 JDK 21），无需 Maven、无需任何 jar 包。
+### Windows
 
-源码与前端只有一份（src/、web/），两个平台各有一套启动脚本与独立编译产物：
-
-| 平台 | 编译 | 启动 | 实时抓包 | 测试 |
-| --- | --- | --- | --- | --- |
-| Windows | windows\build.bat | windows\run.bat | windows\run-live.bat 15 "tcp port 443" | windows\test.bat |
-| Linux / macOS | linux/build.sh | linux/run.sh | sudo linux/run-live.sh eth0 | linux/test.sh |
-
-Windows 双击 windows\run.bat 即可；Linux 首次需要 chmod +x linux/*.sh。
-两个平台都默认只监听 127.0.0.1:8770，需要局域网访问加 --host 0.0.0.0。
-
-浏览器会自动打开 `http://127.0.0.1:8770/`。程序**不再合成任何模拟流量**：默认处于待机状态，选择网卡后点「开始抓包」即可；也可以切到「pcap 文件」回放现成的抓包。
-如果 8770 被占用，程序会自动顺延到 8771、8772……
-
-### 下载发布包（Releases）
-
-| 附件 | 适用 | 说明 |
-| --- | --- | --- |
-| `NetDPI-1.1-windows-x64.zip` | Windows | 已编译 class + 批处理脚本，解压即用 |
-| `NetDPI-1.1-linux-x64.tar.gz` | Linux / macOS | 已编译 class + shell 脚本，解压后 `chmod +x linux/*.sh` |
-| `NetDPI-1.1-source.zip` | 改造 / 二次开发 | 完整源码 + 文档生成脚本 + 打包脚本 |
-| `SHA256SUMS.txt` | 校验 | `sha256sum -c SHA256SUMS.txt` |
-
-自己打包（改完代码后重新发布）：
-
-```bash
-# Windows
-release.bat                 # 等价于 powershell -File release.ps1
-# 产物在 dist\ 下：三个压缩包 + SHA256SUMS.txt
+```bat
+windows\build.bat            :: 编译到 windows\out
+windows\run.bat              :: 起服务并打开浏览器（默认 127.0.0.1:8770）
+windows\run-live.bat         :: 实时抓包（需要 npcap + 管理员）
+windows\run-file.bat         :: 回放 pcap
+windows\test.bat             :: 自检 + 边界 + 模糊测试
 ```
 
-### 从 GitHub 克隆后第一步
+### Linux / macOS
 
 ```bash
-git clone <你的仓库地址> netdpi && cd netdpi
-# Windows
-windows\build.bat && windows\run.bat
-# Linux / macOS
-chmod +x linux/*.sh && linux/build.sh && linux/run.sh
+linux/build.sh && linux/run.sh          # 需要 JDK 17+
+linux/run.sh --port 8770 --web web
 ```
-
-仓库里**不含**编译产物（`out/`）与运行时数据（`data/`），首次必须先跑一次 build。
-`samples/demo.pcap` 已随仓库提供，打开界面切到「pcap 文件」就能立刻回放。
-
-### 两种数据源
-
-| 模式 | 说明 | 前提 |
-| --- | --- | --- |
-| 实时网卡 | 通过 `dumpcap`（Windows/Npcap）或 `tcpdump`（Linux）把原始帧以 pcap 流写到标准输出，Java 端自己解析 | 抓包工具 + 权限 |
-| pcap 文件 | 在界面直接**上传** `.pcap` / `.pcapng`（浏览器选文件 → `POST /api/upload` 落盘到 `data/uploads/`），服务端回放并完成全量 DPI 分析；也可点“用样例”回放内置样本 | 无 |
-
-**实时抓包怎么做**
-
-- Windows：安装 [Npcap](https://npcap.com/)（或 Wireshark，自带 dumpcap），**以管理员身份**运行 `run-live.bat`；
-  接口序号参照窗口里打印的 `dumpcap -D` 列表（例如 `以太网` 是 15、`Adapter for loopback traffic capture` 是 13）。
-- Linux：`sudo apt install tcpdump`，然后 `sudo linux/run-live.sh eth0`（或 `sudo linux/run.sh --mode live --iface eth0`）。
-- BPF 过滤留空 = 全量；也可以填 `tcp port 443`、`udp port 53`、`host 192.168.1.5`。
-- 暂时不想折腾抓包权限：用 `windows\run-file.bat`（Linux 用 `linux/run-file.sh`）以"pcap 文件"模式回放
-  `samples/demo.pcap`；该文件由 `--sample` 按脚本生成，可用 Wireshark 打开对照。
 
 ### 命令行参数
 
-```bat
-java -cp windows\out com.netdpi.Main            :: 打开界面，不自动抓包（Linux 换成 linux/out）
-java -cp windows\out com.netdpi.Main --mode live --iface 15 --filter "tcp port 443"
-java -cp windows\out com.netdpi.Main --mode file --file samples/demo.pcap --no-browser
-java -cp windows\out com.netdpi.Main --port 9000 --host 0.0.0.0    :: 只开界面并允许局域网访问
-java -cp windows\out com.netdpi.Main --sample          :: 生成测试用 samples/demo.pcap 后退出
-java -cp windows\out com.netdpi.Main --offense         :: 启用攻击侧（plan + start/stop）
-java -cp windows\out com.netdpi.tools.SelfTest         :: 自检（不依赖网卡），验证 DPI 是否全部命中
+| 参数 | 说明 |
+| --- | --- |
+| `--host HOST` | 监听地址，默认 `127.0.0.1`（改 `0.0.0.0` 前先看「终端加固」） |
+| `--port PORT` | 监听端口，默认 `8770` |
+| `--web DIR` | 前端目录，默认 `web` |
+| `--no-browser` | 不自动开浏览器 |
+| `--no-offense` | 关闭攻击侧模块（默认开启） |
+| `--offense` | 兼容旧写法，等价默认 |
+
+常用 `-D` 开关（详见「性能与稳健性」）：
+
+```bash
+java -Dnetdpi.console=utf8 -Dnetdpi.fp=false -jar netdpi.jar --no-browser
 ```
 
 ---
 
-## 2. 界面
+## 2. 界面（10 个页面）
 
-| 页面 | 内容 |
-| --- | --- |
-| **总览仪表盘** | 总流量 / 报文数 / 实时 pps / 会话数 / 告警数，近 60 秒吞吐曲线（包速率 + 字节速率），应用层协议分布，Top Talker，最近告警 |
-| **数据包检测** | 报文列表（序号、时间、源/目的、协议、应用、长度、DPI 摘要），支持按 IP/端口/域名/关键字搜索与协议过滤；**点击任意一行**弹出报文详情：链路层/网络层/传输层全部字段 + DPI 结论 + 结构化字段 + 十六进制载荷（Hex Dump） |
-| **会话流表** | 按五元组聚合的双向会话：协议、应用、通信双方、域名/SNI、报文数、字节数、TCP 状态、最后活动时间 |
-| **深度包检测** | HTTP 访问域名、TLS SNI、DNS 查询记录、JA3 指纹、**明文凭据嗅探结果** |
-| **模糊查询** | 输入类 Wireshark 的表达式（子串/正则/十六进制掩码/CIDR/相似度），对缓冲区历史报文做检索，结果带得分与匹配原因，可点开看报文详情 |
-| **安全告警** | 按级别筛选的告警列表；每条告警可**展开分析**：结论、置信度、判定依据、相关报文与时间线、IOC、ATT&CK 映射、建议核查、误报可能，并可复制成 Markdown |
-| **使用说明** | 程序能力、三种模式、DPI 判定依据、项目结构（答辩时可直接投屏） |
+| # | 页面 | 内容 |
+| --- | --- | --- |
+| 01 | 总览 | KPI（总量 / 报文 / 速率 / 会话 / 告警）、速率曲线、应用分布、Top Talker、最近告警 |
+| 02 | 包检测 | 报文表（时间 / 源 / 目的 / 协议 / 应用 / 长度 / 摘要），点开是两列分组详情 + 载荷 hexdump |
+| 03 | 会话 | 按五元组聚合的双向会话：应用、域名、包数、字节、TCP 状态 |
+| 04 | 深度检测 | HTTP 域名、TLS SNI、DNS 查询、明文凭据、加密特征标签、JA3/JA4、**设备画像**、**统一指纹**、环境基线 |
+| 05 | 查询 | 模糊查询 DSL（见 §5），支持一条表达式串起多种条件 |
+| 06 | 告警 | 规则告警列表，可按级别过滤，逐条「展开分析」 |
+| 07 | 攻击侧 | 9 个模块卡片（状态灯 / 指标 / 启动 / 停止 / 规划）+ 输出控制台 |
+| 08 | 终端 | 网页里的交互式 shell（口令 + 白名单 + 空闲回收 + 审计），攻击侧输出会镜像到这里 |
+| 09 | 设置 | ECHConfig、DNS 投毒 IP、终端口令 / 白名单 / 空闲与认证窗口 |
+| 10 | 说明 | 数据源、命令行、判定依据、加固方式 |
 
-前端是**原生 HTML + CSS + JavaScript**（无框架、无 CDN），深色仪表盘风格，通过 WebSocket 实时接收数据；
-后端只用 JDK 自带的 `ServerSocket` 手写 HTTP/1.1 与 RFC6455 WebSocket，不依赖 Spring/Tomcat。
+交互细节：深链 `#q=表达式`、`#v=页面`、`#p=报文号`、`#a=第 n 条告警`、`#m=模块id`；动效只做**鼠标悬停时由透明转黄**，不做常驻动画（`prefers-reduced-motion` 下全关）。
 
 ---
 
-## 3. 目录结构
+## 3. 检测能力
+
+### 3.1 协议与字段
+
+| 层 | 解析内容 |
+| --- | --- |
+| 链路 | 以太网、VLAN（802.1Q）、MAC、帧长 |
+| 网络 | IPv4/IPv6、TTL/Hop、**IP ID**、分片 |
+| 传输 | TCP 标志 / seq / ack / 窗口 / 头长 / **TCP 选项**（MSS、窗口扩大、SACK、时间戳）、UDP、ICMP |
+| 应用 | HTTP/1.1（请求行、Host、UA、Cookie、状态行）、TLS（版本、SNI、ALPN、套件、扩展、JA3/JA4、ECH）、DNS（查询名、类型、DoH）、FTP（USER/PASS） |
+
+### 3.2 加密流量识别
+
+| 标签 | 判据 |
+| --- | --- |
+| `HIGH_ENTROPY` | 载荷熵 > 7.5 bit/B |
+| `FRAG_HELLO` | ClientHello 跨多条 TLS 记录 |
+| `TLS_IN_TLS` | 明文载荷里出现嵌套的 TLS 记录头 |
+| `ECH` / `ECH_ESNI` | ClientHello 含 `encrypted_client_hello(0xfe0d)` 或 `server_name` 被加密 |
+| `DOH` | SNI/Host 属于已知 DoH 端点 |
+
+### 3.3 指纹：JA3 / JA4 / 统一指纹 / 设备画像
+
+- **JA3**：套件、扩展、椭圆曲线、EC 点格式拼接后 MD5；**JA4**：`t13d0607h2_<套件哈希>_<扩展哈希>`，带结构解读与已知表比对（`rules/ja4-known.txt`）。
+- **统一指纹**（`dpi/FlowPrint`）：`JA4 + JA3 + TCP 选项 + MSS + 窗口 + TTL + 头长` 一起做 **SipHash-2-4**（每进程随机密钥），输出 `u:xxxxxxxxxxxxxxxx`。单纯 JA4 可被逐字节伪造，TCP 栈特征由操作系统实现决定，组合后更难伪装。
+- **设备画像**（`Stats.DeviceProfile`）：按 TCP 侧指纹把同一台主机的多条流归并，记录客户端 IP、JA4 集合、报文/字节，并给出两个"硬"维度：
+  - **IP ID 序列模式**：`zero`（Linux 常见）/ `inc`（Windows 常见）/ `const` / `rand`；
+  - **时钟偏移（ppm）**：TCP 时间戳增量与本地墙钟增量之比（对端不开 RFC 7323 时间戳时显示 `-`）。
+
+### 3.4 告警规则（12 条）
+
+`PORT_SCAN`、`SYN_FLOOD`、`ICMP_FLOOD`、`DNS_TUNNEL`、`CLEARTEXT_CRED`、`TRAFFIC_SPIKE`、`HIGH_ENTROPY_TRAFFIC`、`ENCAPSULATED_TLS`、`FRAGMENTED_HELLO`、`ECH_ESNI`、`DOH_TRAFFIC`、`KEYWORD_HIT`。
+
+每条告警带：级别、规则、时间、一句话事实、涉及报文号；点「展开分析」得到预分析报告。
+
+### 3.5 预分析（不联网、不调模型）
+
+`analysis/Analyzer` 把「命中一条规则」升级为可复核报告：结论 + 多因子置信度 + 逐条判定依据 + 相关报文时间线 + IOC + ATT&CK 映射 + 处置建议 + Markdown 导出。依据全部来自真实观测字段（含该报文的 DPI 结论、会话状态、基线首现记录），因此离线可复现。
+
+---
+
+## 4. 加密流量的两条进阶路径
+
+### 4.1 统一指纹与设备画像
+
+见 §3.3。两者在「深度检测」页各占一栏：统一指纹是「每条流一个值」，设备画像是「每台主机一条记录」。
+
+### 4.2 ECH 确认（主动）
+
+被动侧只能看到「有 ECH 扩展」。要确认服务端是否**真的接受** ECH：
+
+1. 取 ECHConfig（DNS HTTPS 记录的 `ech=` 参数，base64），填到「设置」页；
+2. 程序用 HPKE（DHKEM-X25519 + HKDF-SHA256 + AES-128-GCM）把 ClientHelloInner 封起来，AAD 是 payload 全零的外层报文；
+3. 发出去看反应：外层 plain 被拒、ECH 封装被接受 → **确认**；两者都成功 → 服务端没强制 ECH，**不能据此认定**。
+
+HPKE 实现按 [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180) 写，并用其附录 A.1.1 测试向量在自检里逐字段核对（`shared_secret` / `key` / `base_nonce` / 密文四段一致）；ECH 组装另有「封 → 服务端视角解 → 比对内层 SNI」的往返自检。
+
+```bash
+curl -X POST http://127.0.0.1:8770/api/offense/start -H "Content-Type: application/json" \
+  -d '{"module":"ech-probe","host":"example.com","port":443,"sni":"inner.example.com"}'
+```
+
+---
+
+## 5. 模糊查询 DSL
+
+| 类型 | 写法 | 说明 |
+| --- | --- | --- |
+| 子串 | `admin` | 原始字节包含 |
+| 字面串 | `~"two words"` | 带空格 |
+| 正则 | `re:(?i)passw(or)?d` | Java 正则 |
+| 十六进制 | `hex:47 45 54` | 支持 `??` 通配 |
+| 地址 | `ip:10.0.0.0/8`、`ip:10.0.0.66` | CIDR |
+| 域名 | `host:*.demo-lab.test` | 通配 |
+| 字段 | `port:443`、`proto:tcp`、`app:HTTP`、`flags:SYN`、`len>500`、`entropy>7.9`、`cred:true` | 数值比较 |
+| 组合 | `!tls or (host:*.tor* and len>200)` | 取反 / OR / 括号 |
+
+前端与接口共用同一套解析（`query/Fuzzy`），一条表达式即可复现，便于写进报告。
+
+---
+
+## 6. 攻击侧（默认开启，`--no-offense` 关闭）
+
+9 个模块，接口、界面、审计完全一致，都是**参数化目标、默认只打本机**。
+
+| id | 名称 | 类型 | 用来验证 | 默认参数 |
+| --- | --- | --- | --- | --- |
+| `tcp-scan` | TCP 连接扫描 | 纯 Java | `PORT_SCAN` | `127.0.0.1` 1–200 端口，80ms |
+| `flow-http` | 定向 HTTP / 会话重放 | 纯 Java | `KEYWORD_HIT`、`CLEARTEXT_CRED` | 由报文传入 host/port/载荷 |
+| `http-replay` | 批量 HTTP 重放 | 纯 Java | 明文规则复现 | 需要含明文 HTTP 的 pcap |
+| `dns-tunnel` | DNS 隧道模拟 | 纯 Java | `DNS_TUNNEL` | 向 `127.0.0.1:53` 发长随机子域 |
+| `ech-probe` | ECH 主动探测 | 纯 Java | ECH 支持性确认 | `127.0.0.1:443`，差分两轮 |
+| `packet-replay` | 报文重放 | 外部工具 | 规则复现 | tcpreplay |
+| `arp-mitm` | ARP 中间人 | 外部工具 | 流量牵引 | arpspoof / bettercap，无参数时 dry-run |
+| `dns-spoof` | DNS 应答伪造 | 外部工具 | 投毒验证 | dnsspoof |
+| `wifi-handshake` | Wi-Fi 握手采集 | 外部工具 | 无线侧抓握手 | airodump-ng |
+
+### 6.1 从检测侧直接发起
+
+报文详情底部有六个按钮，接口 `POST /api/targeted`（`no`=报文号，`action` ∈ `scan|http|http-session|dns|ech|arp`）：
+
+| 按钮 | 模块 | 参数来源 |
+| --- | --- | --- |
+| 端口扫描 | `tcp-scan` | 目的 IP + 目的端口 |
+| HTTP 重放 | `flow-http` | 该报文原始请求字节 |
+| 会话重放（Cookie） | `flow-http`（`b64list`） | 同一流所有请求按序发，一条 TCP 连接，带 Cookie 罐 |
+| DNS 投毒 | `dns-spoof` | 该流域名 + 设置页伪造 IP |
+| ECH 探测 | `ech-probe` | 目的 IP:端口 + SNI |
+| ARP 中间人 | `arp-mitm` | 客户端 IP ↔ 服务器 IP |
+
+会话重放的响应解析覆盖 `chunked` / `Content-Length` / 读到 EOF 三种情况，chunked 不会让下一条响应错位。
+
+### 6.2 输出与审计
+
+- 模块输出实时**镜像到 08 终端**，结束时补一行 `──── 输出结束（N 行）────`，右下角浮层提示去哪看。
+- 每行输出过 `FindingsBridge`：可达目标→`RECON_FINDING`，模板命中→`VULN_FINDING`，认证材料→`CRED_CAPTURE`，与规则告警同列。
+- 去重 + 每分钟 20 条洪水保护；start/stop 写 `data/offense-audit.log`。
+
+---
+
+## 7. 终端加固（口令 / 白名单 / 审计 / 生命周期）
+
+| 层 | 实现 |
+| --- | --- |
+| 白名单 | `terminalAllow`（CIDR，默认 `127.0.0.1/32,::1/128`）；不命中直接 403 并审计 |
+| 口令 | `terminalToken`（首次访问生成 24 字节随机 hex）；WS 首帧 `{"t":"auth","d":"<token>"}`，常数时间比较 |
+| 认证窗口 | `terminalAuthSec`（默认 30s，可重试；连续 5 次错误锁 5 分钟，期间返回 429） |
+| 空闲回收 | `terminalIdleSec`（默认 600s，30–7200），超时关 shell 并审计 |
+| 主动锁定 | 页面「锁定」按钮：关 shell + 清浏览器里的口令 |
+| 审计 | `data/terminal-audit.log`：`auth-ok/auth-fail/auth-timeout/denied/locked/lock/idle-close/close/token-rotate` + 每条命令 |
+| 编码 | Windows 用 GBK（cmd 默认代码页）读写、Linux 用 UTF-8，中文命令不乱码 |
+
+---
+
+## 8. 性能与稳健性
+
+| 开关 | 默认 | 作用 |
+| --- | --- | --- |
+| `-Dnetdpi.fp=false` | 开 | 关闭统一指纹 + 设备画像 |
+| `-Dnetdpi.offense=false` | 开 | 关闭攻击侧（等价 `--no-offense`） |
+| `-Dnetdpi.offense.maxOutput` | 400 | 每模块保留输出行数 |
+| `-Dnetdpi.offense.timeoutSec` | 0（不限） | 模块超时自动停 |
+| `-Dnetdpi.offense.burstLimit` | 20 | 每分钟外部告警上限 |
+| `-Dnetdpi.console=utf8` | — | 控制台按 UTF-8 输出 |
+
+基准（`tools/Bench`，5 轮中位数，本机 i7 / JDK 21）：
+
+| 场景 | 吞吐 | 单包 |
+| --- | --- | --- |
+| 含环境基线 | ≈119,000 pps | 8.4 µs |
+| 不含基线 | ≈177,000 pps | 5.7 µs |
+| Engine 端到端 | ≈40,900 pps | 24.5 µs |
+
+内存有界：各维度 `MAX_KEYS=6000`、设备 512、每设备 IP/JA4/SNI 各 8 条、模块输出环形缓冲、终端 DOM 40 万字符截断。
+
+---
+
+## 9. 文档与自动化验证
+
+| 文件 | 内容 |
+| --- | --- |
+| `docs/NetDPI-1.0-requirements.docx` | 需求规格：角色、场景、功能/非功能需求、验收标准 |
+| `docs/NetDPI-1.0-architecture.docx` | 架构设计：分层、模块、数据流、接口、关键算法、性能 |
+| `docs/NetDPI-1.0-test-report.docx` | 测试报告：用例矩阵、边界/模糊测试、缺陷记录（DEF-01~64） |
+| `docsrc/` | 文档生成脚本（python-docx），`make_doc.py` 生成，`pages.py` 回填页码 |
+
+三套自动化检查（`windows\test.bat` 一条命令跑完）：
+
+```bash
+java -cp windows\out com.netdpi.tools.SelfTest        # 能力自检
+java -cp windows\out com.netdpi.tools.EdgeCaseProbe   # 协议边界用例
+java -cp windows\out com.netdpi.tools.FuzzCheck       # 健壮性模糊测试
+java -cp windows\out com.netdpi.tools.Bench           # 性能基准
+```
+
+`SelfTest` 覆盖：DPI 全链路、模糊查询、告警、预分析、指纹、**SipHash 标准向量**、**RFC 9180 HPKE 向量**、**ECH 往返**。
+
+---
+
+## 10. 目录结构
 
 ```
 netdpi/
 ├─ src/main/java/com/netdpi/
-│  ├─ Main.java                 入口：参数解析、启动 Web 服务、自动开浏览器
-│  ├─ pcap/PcapReader.java      纯 Java 解析 pcap（微秒/纳秒）+ pcapng（IDB/EPB/SPB、if_tsresol）
-│  ├─ capture/                  【采集层】
-│  │   ├─ CaptureSource.java    数据源接口
-│  │   ├─ ProcessCaptureSource.java  dumpcap / tcpdump 子进程，pcap 流走 stdout
-│  │   ├─ PcapFileSource.java   文件回放
-│  │   ├─ Interfaces.java       网卡枚举（dumpcap -D）
-│  │   └─ PcapFixtures.java     报文构造器（Ethernet/IP/TCP/DNS/HTTP/TLS）
-│  ├─ fixtures/TrafficFixture.java  测试流量生成器（仅自检与 --sample 使用，不参与运行时）
-│  ├─ decode/                   【包检测】
-│  │   ├─ Decoder.java          Ethernet/VLAN/IPv4/IPv6/TCP/UDP/ICMP/ARP/SLL/Raw
-│  │   └─ PacketRecord.java     一条报文的解析结果（含 DPI 字段与熵缓存）
-│  ├─ dpi/                      【深度包检测】
-│  │   ├─ Reassembler.java      单向 TCP 流重组（乱序、重传、SYN 占序号）
-│  │   ├─ Http.java             有状态 HTTP（keep-alive 上的多条消息、chunked 停止）
-│  │   ├─ Tls.java              记录层/握手层：SNI、ALPN、版本、套件、JA3/JA4、ECH
-│  │   ├─ Dns.java              DNS 名称（压缩指针）、类型、应答
-│  │   ├─ Classifier.java       端口先验 + 载荷签名的协议识别
-│  │   └─ Inspector.java        每条流的 DPI 状态机与加密流量评分
-│  ├─ analysis/                 【分析层】
-│  │   ├─ Analyzer.java         告警/报文的初步预分析（结论、置信度、依据、ATT&CK、建议）
-│  │   ├─ Baseline.java         环境基线（时间衰减 + TSV 持久化）
-│  │   └─ Ja4Db.java            JA4 结构解读与已知指纹比对
-│  ├─ offense/                  【攻击侧】OffenseModule / ProcessModule + 4 个模块 + 审计
-│  ├─ core/
-│  │   ├─ Engine.java           采集线程 + 环形缓冲 + 流水线编排
-│  │   ├─ Flows.java            会话表
-│  │   ├─ Stats.java            统计、Top Talker、域名库、速率曲线
-│  │   └─ Alerts.java           规则引擎（明文凭据/DNS 隧道/端口扫描/SYN Flood/ARP 欺骗…）
-│  ├─ query/Fuzzy.java          模糊查询（子串、相似、正则、hex、CIDR、通配、熵/长度）
-│  ├─ web/WebServer.java        手写 HTTP 服务 + WebSocket 推送 + REST 接口
-│  ├─ tools/                    SelfTest / EdgeCaseProbe / FuzzCheck / Bench 四个检查与基准工具
-│  └─ util/                     Json / Bytes / Console
-├─ web/                         前端：index.html / style.css / app.js（无 CDN、可离线）
-├─ rules/ja4-known.txt          已知 JA4 指纹表（可自行补充完整哈希）
-├─ samples/demo.pcap            随仓库提供的样例抓包（也可用 --sample 重新生成）
-├─ docs/                        三份文档（需求分析 / 架构设计 / 测试报告，.docx）+ assets/ 架构图
-├─ docsrc/                      文档生成脚本（python-docx + Pillow）
-├─ tools/stub-tool.bat          攻击侧自检用的测试桩（不产生任何流量）
-├─ windows/                     build / run / run-live / run-file / test 脚本
-├─ linux/                       build / run / run-live / run-file / test 脚本
-├─ data/                        运行时生成：baseline.tsv、offense-audit.log、uploads/（上传的 pcap，不入库）
-├─ pom.xml                      可选用 Maven 打包（零依赖）
-├─ LICENSE                      MIT 许可证
-├─ RELEASE-NOTES.md             发布说明（各附件的区别、开箱即用步骤）
-├─ release.bat / release.ps1    一键打包 Releases 附件（编译 + 三个压缩包 + SHA256）
-├─ dist/                        打包产物（不入库）
-├─ .gitattributes               换行约定（.bat 保持 CRLF，其余 LF）
-└─ README.md
-```
-
-## 4. 实现要点
-
-### 4.1 包检测：逐层解析
-
-| 层 | 解析内容 |
-| --- | --- |
-| 链路层 | Ethernet II、802.1Q VLAN / QinQ、`LINKTYPE_NULL`（回环）、Linux SLL / SLL2、Raw IP |
-| 网络层 | IPv4（IHL、总长、ID、DF/MF、片偏移、TTL、上层协议）、IPv6（扩展头链：Hop-by-Hop / Routing / DestOpts / AH）、ARP |
-| 传输层 | TCP（端口、seq/ack、数据偏移、8 个标志位、窗口）、UDP（长度）、ICMP/ICMPv6（类型/代码/描述） |
-
-IPv4 分片、TCP 选项、载荷截断（snaplen）等边界情况都做了处理，不会因为畸形包让采集线程崩掉。
-
-### 4.2 深度包检测：从载荷里"看出"应用
-
-- **TCP 流重组**：按四元组维护双向 `nextSeq`，处理乱序（`TreeMap` 缓冲）、重传承（丢弃已交付部分）和
-  **SYN 占用 1 个序号**（否则首个数据段会永远"少 1 字节"卡住——这是实测踩到的坑）。
-- **HTTP**：有状态解析器，累积到 `CRLF CRLF` 后解析起始行与头部；按 `Content-Length` 消费报文体，
-  消费完就回到"等下一条消息"状态，因此**同一 keep-alive 连接上的多个请求/响应都能逐条识别**。
-  提取 `Host`、`User-Agent`、`Content-Type`、`Content-Length`；对 `Authorization: Basic` 做 Base64 解码，
-  对 URI 里的 `password=` / `token=` / `api_key=` 做提取。
-- **TLS**：解析记录层 0x16 握手，进入 ClientHello 遍历扩展：
-  `server_name`(SNI)、`ALPN`、`supported_versions`、`supported_groups`、`ec_point_formats`；
-  再按 JA3 规则拼出 `版本,套件,扩展,曲线,点格式` 并取 MD5 作为客户端指纹。
-  ServerHello 解析协商版本与选中套件。**加密流量也能知道"访问了哪个域名、用什么客户端"**，这是 DPI 的典型价值。
-- **DNS**：解析头部计数、名称（含压缩指针 `0xC0`）、查询类型与 A/AAAA/CNAME/TXT 应答；
-  域名超长或单标签过长 → 标记为**疑似 DNS 隧道**。
-- **协议识别**：端口先验 + 载荷签名双判（`0x16 0x03` → TLS、`GET ` → HTTP、`SSH-` → SSH、`0xFF 0xFB` → Telnet…），
-  并且**无载荷的裸 SYN 不做端口猜测**，避免把端口扫描误判成一堆应用协议。
-
-### 4.3 告警规则（简易 IDS）
-
-| 规则 | 级别 | 触发条件 |
-| --- | --- | --- |
-| `CLEARTEXT_CRED` | 高 | HTTP Basic / URL 口令 / FTP `PASS` 被明文捕获 |
-| `DNS_TUNNEL` | 高 | DNS 域名或标签异常超长（隧道/外带特征） |
-| `PORT_SCAN` | 高 | 同一源 10 秒内探测 ≥8 个不同目的端口 |
-| `SYN_FLOOD` | 高 | 同一源 5 秒内 ≥100 个 SYN |
-| `CLEARTEXT_PROTO` | 中 | Telnet 等明文交互协议出现载荷 |
-| `SCANNER_UA` | 中 | User-Agent 命中 sqlmap / nikto / nmap / zgrab 等指纹 |
-| `ARP_SPOOF` | 中 | 同一 IP 的 MAC 在短时间内变化 |
-| `ICMP_FLOOD` | 中 | 5 秒内 ≥40 个 ICMP |
-| `LARGE_UPLOAD` | 中 | 单条流上行 > 5 MB（数据外传） |
-| `TLS_OLD_VERSION` | 低 | 客户端仍在使用 TLS1.0/1.1 |
-
-同一规则对同一源做了时间窗限流，避免刷屏。
-
-### 4.4 为什么不用 jNetPcap / Pcap4J？
-
-那些库要 JNI/JNA、要匹配本地 libpcap 版本、换台机器就容易挂。
-本项目的做法是：把 `dumpcap`/`tcpdump` 当**子进程**，让它把 pcap 流写到标准输出（`-w -`），
-Java 端用自己写的 `PcapReader` 解析。于是：零本地依赖、Windows/Linux/macOS 通用，
-而且**离线回放与实时抓包共用同一套解析代码**。
-
----
-
-## 5. 文档 —— 这个是方便我实践课进行讲解一同放入的
-
-| 文档 | 内容 | 位置 |
-| --- | --- | --- |
-| 需求分析与市场调研 | 背景、15 条功能需求 + 8 条非功能需求、用例、竞品对比（Wireshark/tcpdump/Suricata/Zeek/ntopng 等） | `docs/NetDPI-1.0-requirements.docx` |
-| 架构设计说明书 | 分层架构、模块与数据模型、线程/内存模型、关键流程、接口、双平台部署、设计权衡（含 4 张图） | `docs/NetDPI-1.0-architecture.docx` |
-| 测试报告 | 测试策略、42 条边界用例、12 万帧模糊测试、集成与性能数据、23 条缺陷记录与回归结论 | `docs/NetDPI-1.0-test-report.docx` |
-
-文档由 `docsrc/` 下的脚本生成（python-docx + Pillow 画图，页码由"生成→导出 PDF→定位标题→回填"两遍完成）：
-
-```bash
-python docsrc/make_diagrams.py      # 重新生成架构图
-python docsrc/make_doc.py 1         # 1/2/3 分别对应三份文档（先不带页码）
+│  ├─ Main.java                 命令行入口与参数
+│  ├─ capture/                  dumpcap/tcpdump 子进程 + pcap 读取
+│  ├─ decode/                   链路/网络/传输层解码 + TCP 选项
+│  ├─ dpi/                      HTTP、TLS、DNS、重组、指纹、ECH 组装
+│  ├─ crypto/Hpke.java          HPKE base 模式（RFC 9180）
+│  ├─ analysis/                 告警预分析、环境基线、JA4 库
+│  ├─ core/                     Engine / Stats / Flows / Alerts
+│  ├─ query/Fuzzy.java          模糊查询 DSL
+│  ├─ web/                      HTTP/WS 服务、Settings、Terminal、AllowList
+│  ├─ offense/                  9 个攻击侧模块 + 审计 + FindingsBridge
+│  ├─ util/                     Json / Bytes / Console / SipHash
+│  └─ tools/                    SelfTest / EdgeCaseProbe / FuzzCheck / Bench
+├─ web/                         index.html / app.js / style.css / motion.css
+├─ rules/ja4-known.txt          已知 JA4 指纹表
+├─ samples/demo.pcap            回归样例（含扫描/隧道/ECH/凭据等场景）
+├─ docs/                        三份 docx
+├─ docsrc/                      文档生成脚本
+├─ windows/ linux/              各平台脚本
+└─ data/                        运行时数据（基线、审计、设置），已 gitignore
 ```
 
 ---
-## 6. 客户端指纹库与环境基线
 
-| 能力 | 做法 | 判据 |
-| --- | --- | --- |
-| JA4 客户端归类 | 解析 JA4_a 结构（协议/版本/SNI/套件数/扩展数/ALPN），再查 `rules/ja4-known.txt` | 完整哈希命中 92 分、精确 a 段 72 分、通配 48 分；未命中只给结构解读 |
-| 环境基线 | 记住出现过的 目的地址:端口 / 域名后缀 / JA4 指纹，带 firstSeen/lastSeen/hits | 预热（默认 40 报文 + 1.5 秒，或 60 秒封顶）之后，首次出现即判为新 |
-| 时间衰减 | 权重 w = exp(−(now−lastSeen)/τ)，τ 默认 7 天 | w<0.05 视为“淡出”，重现按新处理（旧 C2 复活）；w<0.01 保存时清理 |
-| 持久化 | `data/baseline.tsv`（TSV，带表头），每 15 秒 + 采集结束 + 停止时落盘 | 重启后基线不丢；实测第二轮 NEW_DESTINATION 从 4 条降到 0 条 |
+## 11. 已知限制
 
-新增两条告警：`NEW_DESTINATION`（首次外联目的地）、`NEW_FINGERPRINT`（首次出现的 TLS 指纹），以及
-`KNOWN_TOOL_FINGERPRINT`（指纹归属已知的代理/扫描工具）。这类告警同样能展开预分析。
-
-```bash
-java -cp windows\out com.netdpi.Main --baseline-warmup 0 --baseline-min 0   # 立刻判定“新”，适合短回放
-```
-
-`rules/ja4-known.txt` 里的内置条目只做结构级归类（浏览器/命令行/无 SNI 代理等），
-想精确到产品需要填**完整 JA4 哈希**——格式与示例见文件头部注释。
-
-## 7. 攻击侧模块（需 --offense）
-
-代码在 `com.netdpi.offense`：
-
-| 模块 id | 名称 | 风险 | 状态 |
-| --- | --- | --- | --- |
-| `packet-replay` | 报文重放（验证检测规则） | medium | tcpreplay |
-| `arp-mitm` | ARP 中间人（双向投毒） | high | arpspoof / bettercap |
-| `dns-spoof` | DNS 应答伪造 | high | dnsspoof |
-| `wifi-handshake` | Wi-Fi 握手采集 | medium | airodump-ng |
-
-状态**不写死**：由运行时决定 —— `disabled`（没加 `--offense`）、`unavailable`（工具不在）、`ready`、`running`、`stopped`。
-工具路径可用 `-Dnetdpi.tool.<模块id>=...` 指定（Windows 的 .bat 会自动用 `cmd /c` 包装）。
-
-```bash
-# 规划（只看命令，不执行）
-curl -X POST localhost:8770/api/offense/plan  -d '{"module":"packet-replay","iface":"13"}'
-# 真正启动 / 停止（进程输出进环形缓冲，动作写审计）
-curl -X POST localhost:8770/api/offense/start -d '{"module":"packet-replay","iface":"13","file":"samples/demo.pcap"}'
-curl -X POST localhost:8770/api/offense/stop  -d '{"module":"packet-replay"}'
-```
-
-每个 start/stop 都会追加一行到 `data/offense-audit.log`（时间、模块、动作、命令行）。
-接口：`GET /api/offense`、`POST /api/offense/plan|start|stop`；界面「使用说明」页有可直接点的面板。
+1. 只做 TCP 重组与 HTTP/1.1，不解析 HTTP/2 帧、QUIC、WebSocket 消息体。
+2. 统一指纹用 SipHash 而非密码学哈希：适合展示/聚类，不适合当作准入判据。
+3. 时间戳时钟偏移依赖对端开启 TCP 时间戳，Windows 默认关闭，此时该列为 `-`。
+4. ECH 确认需要人工提供 ECHConfig（不内置 DNS HTTPS 记录抓取）；本机 443 出网受限时只能做本地验证。
+5. 终端口令走明文 WebSocket：只建议在 `127.0.0.1` 或白名单内使用，跨网使用需自行加 TLS 前置。
+6. `/api/settings` 会把终端口令以明文返回（依赖白名单约束）；后续可改成回环明文、其它来源掩码。
+7. 会话重放只发请求、不维护 HTTP/2/连接复用，且不模拟浏览器行为（TLS 指纹、Cookie 过期策略）。
 
 ---
 
-## 8. 加密流量检测（参考 GFW 公开研究，全程不解密）
+## 12. License
 
-加密流量看不到明文，但**握手元数据 + 行为特征**足以做出判断。本项目把公开研究里的几类手法都实现了：
-
-| 技术 | 本项目实现 | 能回答什么问题 |
-| --- | --- | --- |
-| TLS ClientHello 解析 | 逐扩展遍历（SNI / ALPN / supported_versions / groups / sigalgs），输出 `tls.*` 字段 | 访问了哪个域名、客户端支持什么 |
-| **JA3** | 版本,套件,扩展,曲线,点格式 → MD5 | 客户端类型（浏览器/curl/代理）粗分类 |
-| **JA4** | `t13d1516h2_<排序套件哈希>_<排序扩展+签名算法哈希>`（FoxIO 规范，含 GREASE 过滤、上限两位计数、ALPN 首末字符） | 更抗随机化/更稳定的客户端指纹 |
-| **ECH / ESNI** | 检测 `0xfe0d` / `0xffce` 扩展 | 客户端在刻意隐藏 SNI（审查规避特征） |
-| **封装式 TLS 握手** | 在非 TLS 载荷的偏移 >0 处发现可解析的 ClientHello（USENIX Sec'24 思路） | TLS-in-TLS 隧道 / 多级封装代理 |
-| **记录分片** | `4 + 握手长度 > 单条记录长度` 判为跨记录 ClientHello | 规避型代理常见手法（正常浏览器少见） |
-| **小记录分布** | TLS 记录 ≥10 条且过半 ≤16 字节 | 混淆/填充类代理 |
-| **高熵未知协议** | 非 TLS/HTTP 载荷平均熵 > 7.5 bit/B | Shadowsocks / VMess 一类加密隧道 |
-| **DoH 识别** | SNI 命中 DoH 服务清单（dns.google、cloudflare-dns.com…） | 加密 DNS 绕过本地 DNS 审计 |
-| **关键字命中** | Host / URI / UA / SNI / DNS 名 匹配可配置关键字（`rules/keywords.txt`） | GFW 式关键字过滤的可演示版本 |
-
-**综合评分**：`ECH 5 + 封装握手 6 + 高熵 5 + 分片 4 + 小记录 3 + 无SNI 2 + 非标准端口 1 + DoH 3`，
-≥8 分打 `PROXY_SUSPECT` 标签并触发 `ENCRYPTED_TUNNEL` 高危告警；单项特征各自也有独立告警
-（`ECH_ESNI`、`ENCAPSULATED_TLS`、`HIGH_ENTROPY_TRAFFIC`、`FRAGMENTED_HELLO`、`DOH_TRAFFIC`、`KEYWORD_HIT`）。
-
-**局限**：完全随机填充且做了流量整形的隧道无法仅凭被动特征识别；
-TLS 1.3 之后证书链不可见；ECH 普及后 SNI 会彻底消失，只能退化到 JA4 + 行为特征；
-本项目未做证书解析（Subject/CN/有效期）与主动探测（active probing）——后者属于攻击性手段，刻意不做。
-
-### 报文模糊查询
-
-新增 `query` 页与 `GET /api/query?q=` 接口，支持子串、正则、十六进制掩码、CIDR、域名通配、
-数值比较、取反、`or` 分组，以及基于三元组重叠系数的**相似度**匹配（找"长得像"的报文）：
-
-```
-hex:16 03 01                # 掩码匹配 TLS 记录头
-host:*.demo-lab.test        # 域名通配
-ip:10.0.0.0/24 and port:443 # CIDR + 端口
-entropy>7.2                 # 熵阈值
-~"GET /admin/login"         # 相似度（重叠系数 ≥0.6）
-re:"password=\d+"           # 正则
-app:TLS -port:80            # 取反
-```
-
-支持深链：`/#q=<urlencoded 表达式>` 直接出结果，`/#v=dpi` 直接打开某页。
-
-**参考来源**
-
-- Xue et al., *Fingerprinting Obfuscated Proxy Traffic with Encapsulated TLS Handshakes*, USENIX Security 2024 — <https://www.usenix.org/conference/usenixsecurity24/presentation/xue-fingerprinting>
-- FoxIO, *JA4+ TLS Client Fingerprinting* — <https://github.com/FoxIO-LLC/ja4/blob/main/technical_details/JA4.md>
-- Hoang et al., *Great Firewall: DNS 劫持/注入与 RST 注入的测量*（GFWatch，测量 534M 域名、31.1 万个被封锁域名）— <https://core.ac.uk/download/529560980.pdf>
-- FOCI 2025, *ECH Censorship in Iran/Russia/China* — <https://www.petsymposium.org/foci/2025/foci-2025-0016.pdf>
-- PEARG, *Censorship Techniques*（关键字过滤、协议识别、主动探测）— <https://datatracker.ietf.org/meeting/108/agenda/pearg-drafts.pdf>
-
----
-
-## 9. HTTP / WebSocket 接口
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/` | 前端页面 |
-| GET | `/api/overview` | 首屏聚合：状态 + 统计 + 最近报文/会话/告警 + 网卡列表 |
-| GET | `/api/status` | 运行状态（是否抓包、数据源、pps、缓冲区、错误信息） |
-| GET | `/api/packets?limit=&q=&proto=` | 报文列表（从新到旧） |
-| GET | `/api/packet?no=` | 单条报文完整详情（含 Hex Dump 与 DPI 结论） |
-| GET | `/api/flows?limit=` | 会话流表 |
-| GET | `/api/stats` | 统计与 DPI 资产库（协议/应用分布、域名、SNI、JA3、凭据、60 秒曲线） |
-| GET | `/api/alerts?limit=` | 告警列表 |
-| GET | `/api/analysis?no=&flow=` | 告警/报文的初步预分析（结论、依据、相关报文、ATT&CK、建议） |
-| GET | `/api/offense` | 攻击侧模块状态（含输出尾部，默认全部 disabled） |
-| POST | `/api/offense/plan` | 生成某个攻击侧模块的命令清单（只规划，不执行） |
-| POST | `/api/offense/start` | 真正启动某个模块（外部进程，动作写审计） |
-| POST | `/api/offense/stop` | 停止并回收进程 |
-| GET | `/api/query?q=&limit=` | 模糊查询（返回命中 + 得分 + 匹配原因） |
-| GET | `/api/interfaces` | 可抓包网卡 |
-| POST | `/api/start` | `{"mode":"live\|file","iface":"15","filter":"tcp port 80","file":"samples/demo.pcap"}` |
-| POST | `/api/stop` / `/api/clear` | 停止 / 清空缓冲区与统计 |
-| GET | `/api/sample` | 生成 `samples/demo.pcap`（测试/答辩用，随后可用文件模式回放） |
-| WS | `/ws` | 推送 `{"t":"packets"}`、`{"t":"alert"}`、`{"t":"tick"}`（每秒状态+统计） |
-
----
-
-## 10. 自检与测试
-
-```bat
-windows\test.bat   /  linux/test.sh   :: 依次跑下面三套检查
-```
-
-| 工具 | 检查内容 | 规模 |
-| --- | --- | --- |
-| `com.netdpi.tools.SelfTest` | 能力自检（含预分析结论/依据/ATT&CK 断言）：把固化测试流量灌进"解析 → DPI → 加密流量识别 → 告警"，验证 HTTP Host、TLS SNI、JA3/JA4、DNS、明文凭据、DNS 隧道、ECH/封装握手/高熵/DoH/关键字告警是否全部命中 | 350 帧 |
-| `com.netdpi.tools.EdgeCaseProbe` | 协议边界：HTTP 管道化 / 带实体 / chunked / 204、TLS 截断与分片、DNS 压缩指针自环、TCP 重组乱序与重传、模糊查询（CIDR `/0`、掩码、取反、相似度）、JSON 转义、IPv6 压缩 | 42 条断言 |
-| `com.netdpi.tools.Bench` | 性能基准：解析流水线（开/关基线）、模糊查询、Engine 端到端，五轮取中位数 | 60 000 包 × 5 轮 |
-| `com.netdpi.tools.FuzzCheck` | 健壮性：随机帧 + 真实帧位翻转/截断、畸形 pcap/pcapng、随机查询表达式，要求不崩溃、不死循环、不 OOM | 12 万帧 + 5000 表达式 |
-
-三套都通过时最后分别输出 `[PASS]`。写实验报告时可以直接贴这三份输出（含具体计数）。
-
----
-
-## 11. 常见问题
-
-**Q1：实时模式点开始后立刻报"抓包进程启动失败"或捕获不到包？**
-说明 dumpcap 没权限或接口号不对。窗口里有 `dumpcap -D` 列表，换成正确的序号；Windows 用管理员运行，或重装 Npcap 时允许普通用户抓包。
-
-**Q2：Windows 上抓回环 / 本机流量看不到？**
-Npcap 需要勾选 "Support loopback traffic capture"；对应接口是 `Adapter for loopback traffic capture`。
-也可以把 BPF 换成 `host 127.0.0.1` 试试。
-
-**Q3：控制台中文乱码？**
-`windows\run.bat` 已 `chcp 65001`；程序会按"终端/管道"自动选择编码。若用 IDE 运行，把 IDE 控制台编码设为 UTF-8。
-
-**Q4：端口被占用？**
-程序会自动 +1 重试，日志里会打印最终地址；也可以用 `--port 9000` 指定。
-
-**Q5：能不能只看某个 IP / 端口？**
-BPF 过滤（实时模式）或页面左上角搜索框（客户端过滤，支持 IP/端口/域名/摘要关键字）。
-
-**Q6：内存会不会被撑爆？**
-报文环形缓冲默认 4000 条（`--buffer` 可调），会话表 8000 条、DPI 流状态 6000 条、告警 500 条，都有上限并会淘汰空闲项。
-
----
-
-## 12. 还能继续扩展的方向
-
-- 用多线程/分片把 DPI 解析挪到独立线程池，提升高吞吐下的处理能力；
-- 增加 HTTP/2（HPACK 明文部分）、QUIC Initial 解密后提取 SNI、SMB/Redis 协议解析；
-- 增加规则可配置化（YAML/JSON 规则文件）与告警落库（SQLite）；
-- 把 JA3 指纹接入已知恶意指纹库，做客户端画像；
-- 增加"流量回放 + 断言"的自动化测试用例，替代目前的 `SelfTest`；
-- 增加 pcap 导出功能（当前只提供 `--sample` 生成的测试文件）。
-
----
-
-## 13. 许可证
-
-本项目采用 **MIT** 许可证，见 [LICENSE](LICENSE)：可自由使用、修改、分发，保留版权声明即可。
-样例抓包（`samples/demo.pcap`）与测试流量均由脚本合成，不含任何真实用户数据。
-
----
+MIT，见 [LICENSE](LICENSE)。

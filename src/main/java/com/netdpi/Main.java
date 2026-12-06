@@ -82,6 +82,7 @@ public final class Main {
                 case "--no-start" -> autoStart = false;
                 case "--sample" -> sample = true;
                 case "--offense" -> System.setProperty("netdpi.offense", "true");
+                case "--no-offense" -> System.setProperty("netdpi.offense", "false");
                 case "--baseline-warmup" -> System.setProperty("netdpi.baseline.warmupMs",
                         String.valueOf(Long.parseLong(args[++i]) * 1000L));
                 case "--baseline-min" -> System.setProperty("netdpi.baseline.minPackets", args[++i]);
@@ -102,7 +103,7 @@ public final class Main {
                                 "  --no-start               wait for the UI button (default)",
                                 "  --no-browser             do not open the browser",
                                 "  --sample                 generate samples/demo.pcap and exit",
-                                "--offense                enable the offensive-side planner (plans only, no action)"));;
+                                "--no-offense             disable the offensive side (it is enabled by default)"));;
                         return;
                     }
                     System.out.println("""
@@ -119,7 +120,7 @@ public final class Main {
                               --start                   启动后立即开始抓包（--mode 会自动隐含）
                               --no-start                启动后等待手动开始（默认）
                               --sample                  生成测试用 pcap（samples/demo.pcap）后退出
-                              --offense                 启用“攻击侧规划”接口（只生成命令清单，不执行）
+                              --no-offense              关闭攻击侧（默认已启用：可规划 / 启动 / 停止）
                             """);
                     return;
                 }

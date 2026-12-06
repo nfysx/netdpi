@@ -184,6 +184,38 @@ public final class Analyzer {
                         "统计该指纹在此网段出现的终端数量（只有 1 台更可疑）",
                         "如需版本级确认，用完整 JA4 哈希比对"}));
 
+        KB.put("RECON_FINDING", new Kb("侦察探测",
+                "外部侦察模块报告可达目标：{detail}（模块解析自 {src}）",
+                70, "暴露的端口/资产通常会成为后续暴力破解或漏洞利用的入口",
+                "资产清点、运维巡检、云厂商拨测、CDN 回源探测",
+                new String[][]{{"T1595", "Active Scanning", "Reconnaissance"},
+                        {"T1046", "Network Service Discovery", "Discovery"}},
+                new String[]{"确认 {detail} 对应业务与责任人",
+                        "核对外网/跨区暴露面是否与备案一致",
+                        "非预期开放时，检查主机防火墙与安全组策略",
+                        "对该目标做一次内部复核扫描，避免只依赖外部结果"}));
+
+        KB.put("VULN_FINDING", new Kb("漏洞命中",
+                "扫描器报告疑似漏洞：{detail}",
+                78, "若模板命中为真，目标可被直接利用，需尽快确认版本与补丁状态",
+                "模板基于版本号或单一响应特征，可能出现误报",
+                new String[][]{{"T1190", "Exploit Public-Facing Application", "Initial Access"}},
+                new String[]{"人工复核命中依据（响应头/版本号/回显）",
+                        "抓取一次正常请求作为对照，排除模板误判",
+                        "确认受影响版本与补丁，按变更流程升级",
+                        "在边界临时收敛该服务的访问来源"}));
+
+        KB.put("CRED_CAPTURE", new Kb("凭据泄露",
+                "截获认证材料：{detail}",
+                90, "NTLM 响应可被离线破解或用于中继，等同凭据泄露",
+                "内网合规探测、故障排查工具也可能触发认证请求",
+                new String[][]{{"T1557", "Adversary-in-the-Middle", "Collection"},
+                        {"T1040", "Network Sniffing", "Credential Access"}},
+                new String[]{"立即更换相关账号口令并排查同口令复用",
+                        "检查域内是否已关闭 LLMNR/NBT-NS（组策略）",
+                        "定位发起投毒的主机与端口，隔离后取证",
+                        "评估是否已发生 NTLM 中继，检查异常登录日志"}));
+
         KB.put("NEW_DESTINATION", new Kb("基线偏离",
                 "基线中首次出现外联目的地 {dst}（应用 {app}）",
                 55, "新目的地可能是业务上线，也可能是 C2 首次落地或数据外流起点",

@@ -237,6 +237,51 @@ public final class Decoder {
         }
     }
 
+    /**
+     * 解析 TCP 选项顺序（MSS / 窗口扩大 / SACK / 时间戳 / NOP / EOL），拼成指纹串。
+     * 只取"顺序与关键取值"，与 p0f、nDPI 的思路一致：同一 TCP/IP 栈的实现顺序是稳定的。
+     */
+    private static void parseTcpOptions(PacketRecord r, byte[] b, int tcpOff, int dataOff, int len) {
+        if (dataOff <= 20 || tcpOff + dataOff > len) return;
+        StringBuilder sig = new StringBuilder();
+        int i = tcpOff + 20;
+        int end = tcpOff + dataOff;
+        while (i < end) {
+            int kind = Bytes.u8(b, i);
+            if (kind == 0) { sig.append(sig.length() > 0 ? "," : "").append("E"); break; }   // EOL
+            if (kind == 1) { sig.append(sig.length() > 0 ? "," : "").append("N"); i++; continue; }  // NOP
+            if (i + 1 >= end) break;
+            int olen = Bytes.u8(b, i + 1);
+            if (olen < 2 || i + olen > end) break;
+            switch (kind) {
+                case 2 -> {                                   // MSS
+                    if (olen == 4) {
+                        r.mss = Bytes.u16(b, i + 2);
+                        sig.append(sig.length() > 0 ? "," : "").append("M").append(r.mss);
+                    } else sig.append(sig.length() > 0 ? "," : "").append("M?");
+                }
+                case 3 -> {                                   // 窗口扩大
+                    int ws = olen == 3 ? Bytes.u8(b, i + 2) : -1;
+                    sig.append(sig.length() > 0 ? "," : "").append("W").append(ws);
+                }
+                case 4 -> sig.append(sig.length() > 0 ? "," : "").append("S");    // SACK permitted
+                case 5 -> sig.append(sig.length() > 0 ? "," : "").append("K");    // SACK
+                case 8 -> {                                   // 时间戳：tsval(4) + tsecr(4)
+                    sig.append(sig.length() > 0 ? "," : "").append("T");
+                    if (olen == 10) {
+                        r.tsVal = ((long) (b[i + 2] & 0xff) << 24) | ((b[i + 3] & 0xff) << 16)
+                                | ((b[i + 4] & 0xff) << 8) | (b[i + 5] & 0xff);
+                        r.tsEcr = ((long) (b[i + 6] & 0xff) << 24) | ((b[i + 7] & 0xff) << 16)
+                                | ((b[i + 8] & 0xff) << 8) | (b[i + 9] & 0xff);
+                    }
+                }
+                default -> sig.append(sig.length() > 0 ? "," : "").append("O").append(kind);
+            }
+            i += olen;
+        }
+        r.tcpOpt = sig.toString();
+    }
+
     private static void tcp(PacketRecord r, byte[] b, int off, int len) {
         r.proto = "TCP";
         if (len < 20) {
@@ -263,6 +308,7 @@ public final class Decoder {
         if ((flags & 0x80) != 0) f.append("CWR,");
         if (f.length() > 0) f.setLength(f.length() - 1);
         r.tcpFlags = f.toString();
+        parseTcpOptions(r, b, off, dataOff, len);
         int payLen = len - dataOff;
         if (payLen < 0) payLen = 0;
         setPayload(r, b, off + dataOff, len - dataOff, payLen);

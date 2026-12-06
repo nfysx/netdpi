@@ -12,9 +12,10 @@ import java.util.Map;
  */
 public final class OffenseRegistry {
 
-    private static final boolean ENABLED = "true".equalsIgnoreCase(System.getProperty("netdpi.offense"));
+    private static final boolean ENABLED = !"false".equalsIgnoreCase(System.getProperty("netdpi.offense"));
     private static final List<OffenseModule> MODULES = List.of(
-            new ReplayModule(), new ArpMitmModule(), new DnsSpoofModule(), new WifiCaptureModule());
+            new TcpScanModule(), new HttpReplayModule(), new DnsTunnelModule(),
+            new ReplayModule(), new ArpMitmModule(), new DnsSpoofModule(), new WifiCaptureModule(), new EchProbeModule(), new FlowReplayModule());
 
     private OffenseRegistry() {
     }
@@ -39,7 +40,7 @@ public final class OffenseRegistry {
         m.put("enabled", ENABLED);
         m.put("note", ENABLED
                 ? "攻击侧已启用：可 plan（只规划）/ start（真正执行）/ stop，动作写入 data/offense-audit.log"
-                : "攻击侧默认关闭；启动时加 --offense 才能规划与执行");
+                : "攻击侧已关闭（启动时加了 --no-offense）；去掉该参数即可规划与执行");
         java.util.List<Map<String, Object>> rows = new java.util.ArrayList<>();
         for (OffenseModule mod : MODULES) rows.add(mod.info());
         m.put("modules", rows);

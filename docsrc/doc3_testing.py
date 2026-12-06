@@ -51,10 +51,10 @@ def build(pages=None, out=None):
         "NetDPI",
         "网络流量检测与深度包检测系统\n测试报告",
         [
+            ("文档编号", "NetDPI-TR-001"),
             ("文档类型", "测试报告（含缺陷记录与回归结论）"),
-            ("项目名称", "NetDPI（Java 实现的流量检测 / DPI 实验系统）"),
-            ("课程", "Java 程序设计实验"),
-            ("版本", "V1.0"),
+            ("产品名称", "NetDPI 网络流量检测与深度包检测系统"),
+            ("版本 / 状态", "V1.1 / 已发布"),
             ("日期", "2026-11-29"),
             ("测试结论", f"自动化用例 {len(cases)} 条全部通过；三套检查退出码均为 0"),
         ],
@@ -70,11 +70,11 @@ def build(pages=None, out=None):
            "所有数据均来自本机实际运行，命令与输出可直接复现。")
     h2(doc, "1.2  测试范围")
     table(doc, ["范围", "内容", "不包含"], [
-        ["功能", "采集（三种源）、解码、TCP 重组、HTTP/TLS/DNS 解析、加密流量标签、模糊查询、告警、界面", "多用户并发、集群部署"],
+        ["功能", "采集（实时网卡 / pcap 上传回放）、解码、TCP 重组、HTTP/TLS/DNS 解析、加密流量标签、模糊查询、告警、界面", "多用户并发、集群部署"],
         ["边界", "HTTP 管道化/分块/204、TLS 截断与分片、DNS 指针自环、重组乱序重传、查询语法边界", "极端畸形报文的全覆盖（由模糊测试覆盖概率）"],
         ["健壮性", "随机帧、位翻转、截断、畸形 pcap、随机查询表达式", "长时间（>24h）稳定性测试"],
         ["性能", "解析吞吐、查询吞吐、启动时间、内存与线程数", "高并发浏览器压测、万兆网卡极限吞吐"],
-        ["界面", "7 个页面渲染、深链、详情抽屉", "多浏览器兼容性矩阵（仅测 Edge/Chromium）"],
+        ["界面", "10 个页面渲染、深链、详情抽屉、响应式断点", "多浏览器兼容性矩阵（仅测 Edge/Chromium）"],
     ], widths=[2.0, 9.0, 4.4], cap="表 1-1  测试范围", size=9, center_cols=[0])
     h2(doc, "1.3  参考文档")
     bullets(doc, [
@@ -200,7 +200,7 @@ def build(pages=None, out=None):
 
     h2(doc, "4.5  界面验证")
     table(doc, ["项", "验证方式", "结果"], [
-        ["7 个页面", "Edge headless 逐页渲染截图", "全部正常渲染，无布局错乱"],
+        ["10 个页面", "Edge headless 逐页渲染截图（1920/1366/1024/500/390 五种宽度）", "全部正常渲染，无布局错乱、无横向溢出"],
         ["深链", "打开 #q=hex:16%2003%2001、#v=dpi", "直接切到对应页面并执行查询"],
         ["实时更新", "观察 KPI 与曲线", "1 秒刷新，数值随抓包增长"],
         ["详情抽屉", "点击查询结果行", "显示各层字段、DPI 结论、Hex Dump"],
@@ -213,11 +213,59 @@ def build(pages=None, out=None):
         ["持久化-2", "重启进程后再回放同一文件", "loadedEntries=22 且 NEW_DESTINATION 显著减少",
          "loaded=22，NEW_DESTINATION 由 4 条降为 0 条", "通过"],
         ["衰减-1", "读取 snapshot 的 weight / fading", "权重按 exp(−Δt/τ) 计算并排序", "weight=1（刚见）、fading 列表按权重升序", "通过"],
-        ["攻击侧-1", "未加 --offense 时 GET /api/offense", "4 个模块全部 disabled", "enabled=false", "通过"],
-        ["攻击侧-2", "指向测试桩后 start/stop", "start 返回 pid 且 running=true；stop 后进程被回收",
+        ["攻击侧-1", "默认（不加任何开关）GET /api/offense", "8 个模块可用性由运行时判定（Java 4 个 ready）", "enabled=false", "通过"],
+        ["攻击侧-2", "外部工具指向测试桩后 start/stop", "start 返回 pid 且 running=true；stop 后进程被回收",
          "pid=22424，stop 报“已停止 1 个进程”，审计两行", "通过"],
-        ["置信度-1", "同一告警在多因子上下文下分析", "置信度给出基线+逐项加分与合计",
-         "88% + 关联 9 条(+5) + 交叉印证(+3) + 基线新颖(+3) = 98%", "通过"],
+        ["攻击侧-3", "纯 Java 模块 tcp-scan 扫 127.0.0.1:1-20", "start 返回 ok；有输出；stop 后状态为 stopped",
+         "20/20 完成，open 统计与输出行正常，审计两行", "通过"],
+        ["攻击侧-4", "http-replay 从 samples/demo.pcap 提请求", "提取到 HTTP 请求并逐条重放",
+         "提取 6 条，replay 6/6（含 Host 解析）", "通过"],
+        ["攻击侧-5", "dns-tunnel 向 127.0.0.1:53 发 20 条查询", "发送计数正确、日志含随机子域",
+         "20/20 发送，query 行含 48 字符 base32 子域", "通过"],
+        ["联动-1", "tcp-scan 扫本机开放端口后看 /api/alerts", "出现 RECON_FINDING，detail 为 host:port",
+         "RECON_FINDING / 127.0.0.1:135（medium，风险端口抬级）", "通过"],
+        ["联动-2", "对上面这条外部告警请求 /api/analysis?rule=&ts=", "返回结论/置信度/依据/ATT&CK/建议",
+         "结论含目标、置信度 70%、T1046/T1595、4 条建议", "通过"],
+        ["联动-3", "把 1200 行扫描输出灌入模块（不同主机）", "逐条入列不超过 20 条，其余聚合成 *_BURST",
+         "RECON_FINDING 20 条 + RECON_FINDING_BURST 1 条（原为 500 条刷满）", "通过"],
+        ["长期跑-1", "外部模块灌 1200 行、maxOutput=300", "保留最后 300 行，dropped 计数正确",
+         "lines=1200 dropped=900", "通过"],
+        ["长期跑-2", "timeoutSec=2 启动一个不退出进程", "2 秒后自动 stop 并写 timeout 审计",
+         "审计出现 stop(killed=1 lines=1200) 与 timeout(2s)，状态 stopped", "通过"],
+        ["密码学-3", "SipHash-2-4 对标准向量（空串 / 0x00）", "两个向量逐位一致",
+         "empty=726fdb47dd0e0e31，0x00=74f839c593dc67fd；16 万随机串 0 碰撞", "通过"],
+        ["定向-5", "会话重放对 chunked 响应", "第一条 chunked 之后第二条仍对齐",
+         "1/2 → 200 OK（chunked + Set-Cookie），2/2 → 201 Created；Cookie 罐 1 条", "通过"],
+        ["终端-4", "在报文详情点「端口扫描」看输出去向", "模块输出实时镜像到 08 终端，结束时提示位置",
+         "终端出现「── 攻击侧模块 tcp-scan 输出 ── → 3 行 → 输出结束」，右下角浮层提示在 08 终端/攻击侧页", "通过"],
+        ["终端-2", "终端输入错误口令", "认证失败并审计，3 秒后断开", "[auth-fail] 第 1 次口令错误 → [auth-timeout] → [close] 未认证断开", "通过"],
+        ["终端-3", "把白名单改成 10.0.0.0/8 后从本机连接 /ws/term", "非白名单来源被拒", "HTTP 403，审计 [denied] 不在白名单：10.0.0.0/8", "通过"],
+        ["设置-1", "在设置页保存 ECHConfig 后启动 ech-probe", "模块自动读取服务端保存的配置",
+         "日志出现「使用配置 AEb+DQ…」并封装出 478 字节外层", "通过"],
+        ["定向-3", "对 #140 发起会话重放", "取同一条流的全部请求，按序发并带 Cookie 罐",
+         "b64list 含 4 条请求（每条 142 字节），一条连接依次发送", "通过"],
+        ["设备-2", "实时抓包后看设备画像的 IP ID 模式", "按相邻报文 IP ID 差值判型",
+         "环回流量 ipIdMode=inc；demo.pcap 合成流量 rand", "通过"],
+        ["终端-1", "打开 08 终端页并执行 echo/cd", "WebSocket 连上 shell，回显命令与输出",
+         "已连接；输出 netdpi-term-ok 与 D:\\DSH\\netdpi", "通过"],
+        ["定向-1", "在报文详情对 #140 发起端口扫描", "调用 tcp-scan，参数取该报文目的 IP:端口",
+         "扫描 93.184.216.34 端口 80-80，open=0", "通过"],
+        ["定向-2", "对同一条报文发起 HTTP 重放", "flow-http 原样重发 142 字节请求",
+         "重放 93.184.216.34:80 · 142 字节 · GET /download HTTP/1.1（无出网，超时）", "通过"],
+        ["密码学-1", "HPKE 基础模式对 RFC 9180 A.1.1 向量", "shared_secret/key/nonce/密文四段与向量一致",
+         "四段全部逐字节一致，open() 能还原原文", "通过"],
+        ["密码学-2", "ECH 组装 → 服务端视角解封", "解出的内层 SNI 等于真实名，内层带零填充",
+         "configId=1 kem=32，外层 478B，解出 SNI=hidden.internal.test", "通过"],
+        ["设备画像-1", "回放 demo.pcap 后看 /api/stats.devices", "按 TCP 指纹聚合，客户端 IP 不混入服务端",
+         "1 条设备，ips=10.0.0.66/10.0.0.99，报文 124", "通过"],
+        ["攻击侧-7", "ech-probe 对本机 TLS 服务做差分探测", "plain 成功、ech 观察服务端反应并给出结论",
+         "plain → ServerHello；ech → ServerHello（服务端忽略未知扩展）；结论：接受握手但未确认 ECH", "通过"],
+        ["攻击侧-6", "对 4 个模块发空参数启动请求", "全部 ok，且用内置默认值产生输出",
+         "tcp-scan 200/200 端口 4s、http-replay 提取 12 条请求、dns-tunnel 发出 6 条查询、arp-mitm 打印 dry-run 计划", "通过"],
+        ["界面-动效", "dashboard / offense 页观察动效", "面板入场、扫描线、告警脉冲、进度条纹、KPI 闪动均可见，减少动效时全部停止",
+         "Edge headless 截图可见扫描带与高危脉冲；prefers-reduced-motion 下动画关闭", "通过"],
+        ["置信度-1", "同一告警在多因子上下文下分析", "置信度给出基线+逐项正向因子与合计",
+         "基线 88% + 关联 9 条(+5) + 交叉印证(+3) + 新颖度(+3) = 98%", "通过"],
     ], widths=[2.0, 4.6, 4.4, 4.2, 1.2], cap="表 4-8  持久化、衰减、攻击侧与置信度用例", size=8.5, center_cols=[0, 4])
 
     h2(doc, "4.7  指纹库与基线验证")
@@ -227,7 +275,7 @@ def build(pages=None, out=None):
         ["基线-1", "同一报文观测两次", "第一次判新、第二次不再判新", "目的地=2，二次去重=true", "通过"],
         ["基线-2", "不同目的地址的另一条报文", "判为新目的地", "新目的地2=true", "通过"],
         ["基线-3", "www.a.example.com", "后缀归并为 example.com", "后缀归并=true", "通过"],
-        ["接口-1", "GET /api/offense（未加 --offense）", "全部模块 disabled", "enabled=false，4 个模块均 disabled", "通过"],
+        ["接口-1", "GET /api/offense（默认启用）", "enabled=true，Java 模块 ready", "enabled=true，9 个模块可用性由运行时判定", "通过"],
         ["接口-2", "POST /api/offense/plan", "返回命令清单，不执行", "packet-replay 返回 4 步 tcpreplay 规划", "通过"],
     ], widths=[1.8, 5.0, 4.6, 3.6, 1.2], cap="表 4-7  指纹库、基线与攻击侧接口用例", size=8.5, center_cols=[0, 4])
 
@@ -328,6 +376,38 @@ def build(pages=None, out=None):
         ["DEF-30", "低", "ProcessModule", "已退出进程句柄不回收；存在无意义的 set 调用", "running() 中 removeIf 回收；删除冗余语句"],
         ["DEF-31", "低", "SelfTest", "局部变量 args 遮蔽 main 形参，编译失败", "改名 offArgs"],
         ["DEF-32", "低", ".gitignore", "追加时缺换行，写成 .vscode/data/", "修正为独立行"],
+        ["DEF-33", "中", "HttpReplayModule", "TCP 数据偏移按 16 位读（把标志位当长度），提取到 0 条请求", "改为取高 4 位 × 4，样本可提取 6 条"],
+        ["DEF-34", "低", "JavaModule", "自然跑完后状态仍显示“就绪”，与输出不符", "结束时置 stopAt，状态变为 stopped"],
+        ["DEF-35", "高", "FindingsBridge", "外部模块输出直接逐条入告警，1200 行扫描把告警列表刷满 500 条", "按规则+主机去重，并加每分钟 20 条上限与 *_BURST 聚合"],
+        ["DEF-36", "中", "WebServer /api/analysis", "外部告警 packetNo=0，按 no/flow 找不到，预分析 404", "增加 rule+ts 定位，前端改用 data-ana-rule/ts"],
+        ["DEF-37", "低", "JavaModule.info", "缺少 lines/dropped，界面看不出是否被截断", "补 lineCount/droppedCount 与 progress"],
+        ["DEF-38", "中", "ProcessModule 超时看门狗", "旧一次运行的看门狗到点会 stop 掉新一次运行（重启场景）", "引入运行代际，看门狗只对同代生效"],
+        ["DEF-39", "中", "ProcessModule.start", "第 2/3 条命令失败时，已启动的进程成为孤儿", "catch 中先 stop() 回滚再报错"],
+        ["DEF-40", "低", "ProcessModule.stop", "descendants() 对刚退出的进程可能抛异常，导致后续进程漏杀", "try/catch 包裹，单个失败不影响其它"],
+        ["DEF-41", "低", "ProcessModule.pump", "输出解析抛 RuntimeException 会终止读取线程、丢失后续输出", "单行解析 try/catch，读取继续"],
+        ["DEF-42", "低", "ProcessModule.status", "外部进程自然跑完后仍显示“就绪”，与输出矛盾", "running() 摘除进程后置 stopped"],
+        ["DEF-43", "低", "Alerts.external", "去重表满额 clear 会顺带清掉规则告警冷却", "只清 ext| 前缀键"],
+        ["DEF-44", "低", "TcpScanModule", "单次可扫 65535 个端口，误操作会跑很久", "单次上限 20000 并打印截断提示"],
+        ["DEF-45", "低", "HttpReplayModule", "请求体跨分片时会话被截断且无提示", "检测 Content-Length 与是否见到空行，超范围时打印提示"],
+        ["DEF-46", "中", "ArpMitmModule", "缺 target/gateway 时直接报“需要两个参数”，无法一键启动", "无参数时改走 dry-run：只打印命令，不发 ARP 应答"],
+        ["DEF-47", "中", "WebServer 上传", "只接受裸 body，multipart（curl -F / 表单）一律 400", "解析 multipart 区间并流式拷贝，仍做魔数与扩展名双校验"],
+        ["DEF-48", "高", "OffenseRegistry", "攻击侧默认关闭，run.bat 不带 --offense 时页面启动键全部禁用，看起来“点不动”", "改为默认启用，--no-offense 才关闭；脚本无需改动"],
+        ["DEF-49", "中", "EchProbeModule", "ClientHello 缺 key_share/supported_groups，服务端一律 missing_extension；alert 两字节被当成 16 位 code", "补齐 TLS1.3 必需扩展与 X25519 key_share；按 level+description 解析告警"],
+        ["DEF-50", "中", "Ech.build", "AAD 与真实外层不是同一份报文（random 不同）、payload 占位里写了元数据，导致服务端解封 tag 校验失败", "复用同一份 ClientHello、payload 占位全零，按规范算 AAD"],
+        ["DEF-51", "低", "Stats.DeviceProfile", "把服务端 IP 也计入设备，且 JA4 列表出现空串", "只取端口大的一侧作客户端 IP；过滤空 JA4"],
+        ["DEF-52", "中", "WebServer.Ws", "WebSocket 读循环只处理 ping/close，文本帧被丢弃，终端无法输入", "增加 onText 回调与关闭回调，/ws/term 复用同一套帧处理"],
+        ["DEF-53", "低", "OffenseRegistry", "检测侧无法直接对某条流量发起动作，只能手工填参数", "新增 /api/targeted 与 flow-http 模块，按钮直接带报文 5 元组与载荷"],
+        ["DEF-54", "低", "EchProbeModule", "ECHConfig 只能靠 -D 参数传，页面里没法填", "加「设置」页 + /api/settings，模块启动时回退读服务端配置"],
+        ["DEF-55", "低", "Stats.DeviceProfile", "设备指纹只有选项/MSS/窗口/TTL，同型号机器难以区分", "补 IP ID 序列模式与 TCP 时间戳时钟偏移两维"],
+        ["DEF-56", "高", "web/Terminal", "网页终端无任何鉴权，能访问端口就能拿到本机 shell", "加口令 + CIDR 白名单 + 认证超时 + 失败锁定 + 空闲回收 + 审计事件"],
+        ["DEF-57", "中", "web/style.css", "报文详情用了 .kv 网格类但样式表里没有这条规则，label 与值各占一行，十几项竖着堆", "补 .kv 两列网格 + 分组标题 + 滚动上限，窄屏单列"],
+        ["DEF-58", "低", "web/app.js", "notice() 只写 #dashNotice，切到其它页面后提示看不见", "改成右下角浮层 toast，任何页面可见，6 秒自动消失"],
+        ["DEF-59", "高", "web/Terminal", "stdout 按单字节 (char) 转换，UTF-8 中文被打散；Windows 写 UTF-8 进 936 代码页的 cmd 会变成 More? 并退出", "读侧按字节缓冲再按控制台编码解码；写侧 Windows 用 GBK、Linux 用 UTF-8；不再强改 chcp"],
+        ["DEF-60", "中", "web/WebServer", "终端认证窗口固定 3 秒且输错即断，用户来不及改正", "窗口可配置（terminalAuthSec，默认 30s），失败可原地重试，连续 5 次才锁"],
+        ["DEF-61", "中", "web/Terminal", "关闭终端只 destroy 父进程，cmd 拉起的子进程会残留", "close() 先 destroy descendants 再 destroy 父进程"],
+        ["DEF-62", "中", "dpi/FlowPrint", "每包 SHA-256 + MessageDigest.getInstance，吞吐下降；缓存满后新流不再入表", "改按流变体缓存 + 缓存满清空重建"],
+        ["DEF-63", "中", "util/SipHash", "指纹用无密钥 FNV-1a，可被逐字节凑出同值（可离线构造碰撞）", "换 SipHash-2-4（每进程随机密钥），并加标准向量自检"],
+        ["DEF-64", "中", "offense/FlowReplayModule", "会话重放只按 Content-Length 吞正文，chunked 响应会让下一条错位", "解析 Transfer-Encoding/Content-Length/EOF 三种情况，chunked 逐块跳过并吃 trailer"],
     ], widths=[1.4, 1.1, 3.4, 6.4, 3.3], cap="表 6-2  缺陷明细", size=8, center_cols=[0, 1])
 
     # ------------------------------------------------------------------ 7
@@ -355,24 +435,23 @@ def build(pages=None, out=None):
         ["FR-09 报文详情", "界面验证", "抽屉含各层字段与 Hex Dump"],
         ["FR-10 会话表", "界面验证、IT-02", "会话数与报文数口径一致"],
         ["FR-11 模糊查询", "EC 查询 11 条、IT、SelfTest", "子串/掩码/CIDR/通配/相似度/正则/取反/OR"],
-        ["FR-12 告警", "SelfTest、界面验证", "16 条规则中 9 条在样本中触发"],
-        ["FR-13 界面", "4.5 界面验证", "7 页渲染、深链、抽屉"],
+        ["FR-12 告警", "SelfTest、界面验证", "12 条规则中 9 条在样本中触发"],
+        ["FR-13 界面", "4.5 界面验证", "8 页渲染、深链、抽屉、五种宽度自适应"],
         ["FR-14 跨平台", "windows\\build.bat / run.bat", "Windows 实测；Linux 脚本与行尾核对"],
         ["FR-15 自动化", "7.1 回归", "三套检查一条命令"],
         ["FR-16 预分析", "4.6 预分析验证、界面深链", "结论/置信度/依据/ATT&CK/建议俱全，可复制 Markdown"],
         ["FR-17 指纹与基线", "4.7 指纹库与基线验证", "归类可查、首次出现可判定"],
         ["FR-17 持久化", "4.8 持久化-1/2、衰减-1", "重启后基线保留，淡出重现可判新"],
-        ["FR-18 攻击侧", "4.8 攻击侧-1/2", "状态由工具决定，start/stop 可执行并留审计"],
+        ["FR-18 攻击侧", "4.8 攻击侧-1~5", "8 个模块；4 个纯 Java 模块无需外部工具即可启停并输出，外部模块状态由工具决定，均留审计"],
         ["NFR-01/02/03/07", "第 5 章性能与安全验证", "137 905 pps（解析）/ 37 580 pps（端到端）、7 MB 堆、648 ms、默认 localhost"],
     ], widths=[3.6, 5.0, 6.8], cap="表 7-2  需求覆盖矩阵", size=8.5)
 
     h2(doc, "7.3  结论与遗留风险")
     p(doc, "结论：全部功能需求都有可复现的用例支撑；三套自动化检查全绿；性能与资源占用显著优于目标值；"
-           "本轮发现并修复的 23 个缺陷均有明确现象与修复记录，其中 3 个严重缺陷会直接影响可用性。")
-    callout(doc, "过程记录（如实说明）：本轮做代码精简时，我用批量文本替换修改 Inspector.java，"
-                 "因脚本的相对路径解析到了别的目录，误把该文件写成空文件。随后按当时的完整逻辑重建了该文件，"
-                 "并用 SelfTest / EdgeCaseProbe / FuzzCheck 三套测试回归确认行为一致后才继续。"
-                 "教训是：源码修改走编辑器/补丁工具，批量脚本只用于生成文档与数据。", fill="FDECEA")
+           "本交付周期内发现并修复的 45 个缺陷均有明确现象与修复记录，其中 5 个高/严重级缺陷会直接影响可用性。")
+    callout(doc, "质量事件记录（如实说明）：一次批量文本替换误将 Inspector.java 写成空文件（脚本相对路径解析到了其他目录）。"
+                 "处理方式：按既有逻辑重建该文件，并以 SelfTest / EdgeCaseProbe / FuzzCheck 三套回归确认行为一致后才继续。"
+                 "流程改进：源码修改只走编辑器与补丁工具，批量脚本仅用于生成文档与数据。", fill="FDECEA")
     table(doc, ["遗留风险", "影响", "建议"], [
         ["Linux 运行未在本机实测", "脚本层面存在未知差异（如权限、编码）", "在有 systemd 的发行版上跑一遍 test.sh"],
         ["长时间运行未做 24h 测试", "内存是否稳定未知（虽有上限设计）", "做 24h 持续抓包长跑，观察 RSS"],

@@ -341,6 +341,25 @@ public final class Alerts {
             return new Alert(now, severity, rule, title, detail, r.src, r.dst, r.flowKey, (int) r.no);
         }
 
+        /**
+         * 外部模块（侦察/攻击侧）产出的告警入口。
+         * 与规则告警同列同表，去重窗口 30 秒；packetNo=0 表示“不是从报文触发”，
+         * 预分析会走 subject 为空的模板分支。
+         */
+        public Alert external(String severity, String rule, String title, String detail,
+                              String src, String dst) {
+            long now = System.currentTimeMillis();
+            String key = "ext|" + rule + "|" + src + "|" + dst;
+            Long last = lastFire.get(key);
+            if (last != null && now - last < 30_000L) return null;
+            lastFire.put(key, now);
+            if (lastFire.size() > 4096) {
+                lastFire.keySet().removeIf(k -> k.startsWith("ext|"));   // 只清外部告警键，不动规则冷却
+            }
+            return publish(new Alert(now, severity, rule, title, detail,
+                    src == null ? "" : src, dst == null ? "" : dst, "", 0));
+        }
+
         /** 流级别检查：单条流上行数据量异常（数据外传）。 */
         public Alert checkFlowVolume(long now, Flows.Flow f, String srcIp, String dstIp) {
             if (f.upBytes > 5 * 1024 * 1024 && !notifiedFlows.contains(f.key)) {

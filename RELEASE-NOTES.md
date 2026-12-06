@@ -1,78 +1,66 @@
-# NetDPI 1.1 发布说明
+# 版本记录
 
-## 1.1 版变化（相对 1.0）
+## v1.2（当前）
 
-- **pcap 文件改为浏览器上传**：顶栏选 `.pcap` / `.pcapng` 即上传（带进度），服务端流式落盘到 `data/uploads/`，
-  不再需要手填服务器路径；新增「用样例」按钮可直接回放内置样本。
-- 新增 `POST /api/upload`：扩展名 + 文件头魔数双重校验（伪装扩展名直接拒），上限 256 MB，只保留最近 20 个上传文件。
-- 帮助页、README、架构文档接口表同步；新增 `docs/CHANGE-REQUEST-1.0.md`（变更请求记录）。
-- 解析、DPI、告警、预分析、攻击侧与自检逻辑未改动。
+**检测侧**
 
-## 附件
+- 新增统一指纹 `u:`（JA4 + JA3 + TCP 选项/MSS/窗口/TTL），哈希改为带密钥的 **SipHash-2-4**（标准向量自检：空串 `726fdb47dd0e0e31`、`0x00` `74f839c593dc67fd`）。
+- 新增设备画像：按 TCP 指纹把同一主机多条流归并，补 **IP ID 序列模式**（zero/inc/const/rand）与 **TCP 时间戳时钟偏移（ppm）** 两个维度。
+- TCP 解码补选项解析（MSS、窗口扩大、SACK、时间戳）与 `tsVal/tsEcr` 字段。
+- 指纹计算改按流变体缓存 + 缓存满清空重建；可 `-Dnetdpi.fp=false` 关闭。
 
-| 附件 | 面向 | 内容 | 大小 |
-| --- | --- | --- | --- |
-| `NetDPI-1.1-windows-x64.zip` | Windows 用户 | 已编译的 `windows/out`（71 个 class）、批处理脚本、前端、规则、样例抓包、三份文档 | 1.23 MB |
-| `NetDPI-1.1-linux-x64.tar.gz` | Linux / macOS 用户 | 已编译的 `linux/out`、shell 脚本、同一套前端与文档 | 1.19 MB |
-| `NetDPI-1.1-source.zip` | 想改代码 / 重新生成文档的人 | 完整源码（含 `docsrc` 文档生成脚本、`pom.xml`、`release.ps1`） | 1.21 MB |
+**ECH**
 
-另附 `SHA256SUMS.txt`，下载后可校验：
+- 新增 `dpi/Ech`：ECHConfig 解析、ClientHelloInner 组装、HPKE 封装与 AAD 计算、服务端视角解封（自检用）。
+- 新增 `crypto/Hpke`：DHKEM-X25519 + HKDF-SHA256 + AES-128-GCM，对 RFC 9180 附录 A.1.1 向量逐字段一致。
+- `ech-probe` 改为差分探测：plain vs ECH 各一轮，结论区分「确认/未强制/解析但配置不可用/非 TLS 端点」。
 
-```bash
-# Linux / macOS
-sha256sum -c SHA256SUMS.txt
-# Windows PowerShell
-Get-FileHash .\NetDPI-1.1-windows-x64.zip -Algorithm SHA256
-```
+**攻击侧**
 
-## 开箱即用（无需编译）
+- 默认开启（`--no-offense` 关闭），解决「攻击侧启动键点不动」。
+- 新增 `flow-http` 定向重放：单条请求重放 + 会话重放（`b64list`，一条连接顺序发，Cookie 罐，响应支持 chunked / Content-Length / EOF 三种解析）。
+- 新增 `POST /api/targeted`：报文详情六个按钮（扫描 / HTTP 重放 / 会话重放 / DNS 投毒 / ECH 探测 / ARP 中间人）。
+- 输出实时镜像到 08 终端，结束时浮层提示位置；每行输出过 `FindingsBridge` 转为告警。
 
-前置只需要 **JDK 17 或更高**（不含任何其它依赖）。
+**终端与设置**
 
-**Windows**
+- 新增 08 终端页：WebSocket + 本地 shell，口令（`terminalToken`）+ CIDR 白名单 + 认证窗口（默认 30s，可重试，5 次锁 5 分钟）+ 空闲回收 + 退出时回收子进程。
+- 新增 09 设置页：ECHConfig、DNS 投毒 IP、终端口令/白名单/空闲/认证窗口，存 `data/settings.json`。
+- 终端编码修正：Windows 走 GBK、Linux 走 UTF-8，中文命令不再出现 `More?` 或乱码。
 
-```bat
-:: 解压后进入 NetDPI-1.1 目录
-windows\run.bat            :: 打开界面（默认待机，点「开始抓包」）
-windows\run-live.bat 15 "tcp port 443"   :: 以管理员身份实时抓包
-windows\run-file.bat samples\demo.pcap   :: 回放样例抓包
-windows\test.bat                          :: 四套自检
-```
+**界面**
 
-**Linux / macOS**
+- 报文详情改两列分组网格（基本/链路层/网络层/传输层/应用层），长内容各自滚动。
+- 动效改为鼠标悬停由透明转黄，去掉常驻动画；右下角 toast 替代只显示在仪表盘的提示。
+- 新增设备画像与统一指纹两栏；页面数 8 → 10。
 
-```bash
-# 压缩包内 .sh 不带可执行位（Windows 上打的包），先加一次权限
-chmod +x linux/*.sh
-linux/run.sh
-sudo linux/run-live.sh eth0
-linux/run-file.sh samples/demo.pcap
-linux/test.sh
-```
+**文档**
 
-浏览器访问 `http://127.0.0.1:8770/`（端口被占用会自动顺延）。
+- 三份 docx 重建（需求 / 架构 / 测试），测试报告缺陷记录扩到 DEF-64，新增终端、设置、定向攻击、指纹、ECH 相关用例。
+- README 重写：快速开始、10 页说明、检测能力、DSL、攻击侧与定向、终端加固、性能开关、目录结构、已知限制。
 
-界面里把数据源切到「pcap 文件回放」，选择本地 `.pcap` / `.pcapng` 即可上传并回放，全程不用敲路径。
+**性能**
 
-## 功能概览
+| 场景 | 吞吐 | 单包 |
+| --- | --- | --- |
+| 含环境基线 | ≈119,000 pps | 8.4 µs |
+| 不含基线 | ≈177,000 pps | 5.7 µs |
+| Engine 端到端 | ≈40,900 pps | 24.5 µs |
 
-- **采集**：dumpcap / tcpdump 子进程实时抓包，或上传/回放 pcap、pcapng；不合成任何模拟流量。
-- **包检测**：Ethernet / VLAN / IPv4 / IPv6 / TCP / UDP / ICMP / ARP / SLL。
-- **深度包检测**：TCP 重组 + HTTP（keep-alive、chunked）/ TLS（SNI、ALPN、JA3、JA4、ECH）/ DNS（压缩指针）解析，明文凭据识别。
-- **加密流量判定**：ECH/ESNI、TLS-in-TLS 封装、握手分片、高熵载荷、DoH、JA4 指纹库归类、环境基线（时间衰减 + 持久化）。
-- **告警与预分析**：16 条规则 + 3 条基线规则；每条告警可展开结论、置信度（多因子）、判定依据、相关报文与时间线、IOC、ATT&CK 映射、建议核查，并可复制为 Markdown。
-- **前端**：7 个页面的纯静态 SPA（无 CDN，可离线），WebSocket 实时推送。
-- **攻击侧**：4 个模块（报文重放 / ARP 中间人 / DNS 伪造 / Wi-Fi 握手采集），需 `--offense` 启用，只执行外部工具并写审计日志。
-- **自检**：SelfTest、EdgeCaseProbe（42 条）、FuzzCheck（12 万帧）、Bench（性能基准）。
+---
 
-## 已知限制
+## v1.1
 
-- 实时抓包需要管理员 / root 权限，且需 Npcap（Windows）或 tcpdump（Linux）。
-- 只做被动分析，不解密 TLS，不做中间人注入（攻击侧模块需显式 `--offense`）。
-- 解析为单线程，基线开启时约为无基线吞吐的 80%。
-- Linux 脚本未在本机实测（开发机为 Windows），仅做了语法与换行核对。
-- 上传单文件上限 256 MB，超出请改用 `--file` 命令行回放。
+- 告警预分析：结论、置信度、判定依据、相关报文时间线、IOC、ATT&CK、处置建议、Markdown 导出。
+- 环境基线：目的地址/域名后缀/客户端指纹首现判定，衰减系数 τ=7 天，TSV 持久化。
+- JA4 结构解读与已知表比对（`rules/ja4-known.txt`）。
+- 抓包修复：dumpcap 关闭顺序导致的死锁；控制台 UTF-8；`dataOffset` 16 位溢出（DEF-33）。
+- 模糊查询 DSL 独立成模块，支持正则、hex 掩码、CIDR、通配、数值比较、取反、OR。
 
-## 许可证
+---
 
-MIT，见 `LICENSE`。样例抓包与测试流量均为脚本合成，不含真实用户数据。
+## v1.0
+
+- 首次发布：抓包（实时/回放）、协议解码、DPI、会话流表、模糊查询、12 条告警规则、Web 界面。
+- 攻击侧雏形：3 个纯 Java 模块 + 4 个外部工具封装，审计与规划接口。
+- 三套自动化检查：SelfTest / EdgeCaseProbe / FuzzCheck。

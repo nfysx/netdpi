@@ -16,6 +16,8 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.StandardCopyOption;
+import java.io.RandomAccessFile;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -80,6 +82,10 @@ public final class WebServer implements Closeable {
     private ServerSocket server;
     private volatile boolean running;
     private Thread acceptor;
+    /** 终端认证失败计数与锁定截止时间（按来源 IP）。 */
+    private static final java.util.Map<String, long[]> TERM_FAILS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final int TERM_MAX_FAILS = 5;
+    private static final long TERM_LOCK_MS = 5 * 60_000L;
     private Thread broadcaster;
 
     public WebServer(Engine engine, String host, int port, String webDir) {
@@ -87,6 +93,10 @@ public final class WebServer implements Closeable {
         this.host = host == null || host.isBlank() ? "127.0.0.1" : host;
         this.port = port;
         this.webRoot = Paths.get(webDir == null ? "web" : webDir).toAbsolutePath().normalize();
+        // 攻击侧输出 → 告警：模块每吐一行，FindingsBridge 解析成发现后进同一条告警流水
+        com.netdpi.offense.FindingsBridge.install(f ->
+                engine.alerts().external(f.severity(), f.rule(), f.title(), f.detail(),
+                        f.host(), f.port() > 0 ? ("port/" + f.port()) : ""));
     }
 
     public int port() {
@@ -225,6 +235,11 @@ public final class WebServer implements Closeable {
                 upgrade(req, socket, in, out);
                 return;
             }
+            if ("/ws/term".equals(req.path)) {
+                keepOpen = true;
+                upgradeTerm(req, socket, in, out);
+                return;
+            }
             Resp resp = route(req);
             writeResponse(out, resp);
         } catch (IOException ignore) {
@@ -284,9 +299,49 @@ public final class WebServer implements Closeable {
     }
 
     /**
-     * 接收浏览器上传的 pcap / pcapng：请求体已由 readRequest 落到临时文件，
-     * 这里只做「扩展名 + 文件头」双重校验，再移到 data/uploads 下并返回路径。
+     * 接收上传的 pcap / pcapng。
+     *
+     * <p>请求体已由 readRequest 落到临时文件，这里同时兼容两种形态：
+     * <ul>
+     *   <li>裸 body（前端用 XHR 直传文件字节，带 ?name=）</li>
+     *   <li>multipart/form-data（curl -F、普通表单提交）——取第一个文件的正文区间</li>
+     * </ul>
+     * 校验「扩展名 + 文件头」，再落到 data/uploads 下并返回路径。
      */
+    /** 设置视图：带上派生字段（首次访问自动生成终端口令）。 */
+    private static Map<String, String> settingsView() {
+        Map<String, String> out = new LinkedHashMap<>(Settings.load());
+        out.put("terminalToken", Settings.terminalToken());
+        out.putIfAbsent("terminalAllow", "127.0.0.1/32,::1/128");
+        out.putIfAbsent("terminalIdleSec", "600");
+        return out;
+    }
+
+    /** 取同一条流里所有 HTTP 请求的原始字节，按报文号排序，用 \0 连接（供会话级重放）。 */
+    private byte[] sessionPayload(String flowKey) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        if (flowKey == null || flowKey.isEmpty()) return out.toByteArray();
+        int count = 0;
+        for (PacketRecord p : engine.packetsSnapshot()) {
+            if (!flowKey.equals(p.flowKey)) continue;
+            if (p.payload == null || p.payload.length == 0) continue;
+            String head = new String(p.payload, 0, Math.min(p.payload.length, 8), StandardCharsets.ISO_8859_1);
+            if (!head.matches("(?s)^[A-Z]{3,7} .*")) continue;   // 只取请求行开头的报文
+            if (count++ > 0) out.write(0);
+            out.writeBytes(p.payload);
+        }
+        return out.toByteArray();
+    }
+
+    /** 取该报文的主机名：优先 SNI / HTTP Host，其次目的 IP。 */
+    private static String hostOf(PacketRecord p) {
+        Object sni = p.dpi.get("tls.sni");
+        if (sni != null && !String.valueOf(sni).isEmpty()) return String.valueOf(sni);
+        Object h = p.dpi.get("http.host");
+        if (h != null && !String.valueOf(h).isEmpty()) return String.valueOf(h);
+        return p.dst;
+    }
+
     private Resp handleUpload(Req req) {
         if (!"POST".equals(req.method)) return Resp.error(405, "上传需要 POST 请求");
         if (req.upload == null) {
@@ -298,20 +353,48 @@ public final class WebServer implements Closeable {
         String lower = name.toLowerCase(Locale.ROOT);
         boolean pcapngWanted = lower.endsWith(".pcapng");
         if (!lower.endsWith(".pcap") && !pcapngWanted) {
-            deleteQuietly(req.upload);
-            return Resp.error(400, "只支持 .pcap / .pcapng 文件");
-        }
-        String format;
-        try {
-            byte[] head = new byte[4];
-            try (InputStream in = Files.newInputStream(req.upload)) {
-                int n = in.read(head);
-                if (n < 4) {
-                    deleteQuietly(req.upload);
-                    return Resp.error(400, "文件太小，不是有效的抓包文件");
-                }
+            // 表单上传时文件名可能只在 Content-Disposition 里，放宽为按内容识别
+            if (req.query.containsKey("name")) {
+                deleteQuietly(req.upload);
+                return Resp.error(400, "只支持 .pcap / .pcapng 文件");
             }
-            int magic = ((head[0] & 0xff) << 24) | ((head[1] & 0xff) << 16) | ((head[2] & 0xff) << 8) | (head[3] & 0xff);
+            name = "upload.pcap";
+        }
+
+        long size;
+        long start = 0;
+        long end;
+        boolean multipart = false;
+        try {
+            size = Files.size(req.upload);
+            byte[] head = readRange(req.upload, 0, (int) Math.min(4096, size));
+            if (head.length >= 2 && head[0] == '-' && head[1] == '-') {
+                multipart = true;
+                int hdr = indexOf(head, CRLF2, 0);
+                if (hdr < 0) {
+                    deleteQuietly(req.upload);
+                    return Resp.error(400, "multipart 头部不完整");
+                }
+                start = hdr + CRLF2.length;
+                int tailLen = (int) Math.min(4096, size);
+                byte[] tail = readRange(req.upload, size - tailLen, tailLen);
+                int cut = lastIndexOf(tail, CRLF_DASH);
+                end = cut >= 0 ? size - tailLen + cut : size;
+            } else {
+                end = size;
+            }
+            if (end - start < 4) {
+                deleteQuietly(req.upload);
+                return Resp.error(400, "文件太小，不是有效的抓包文件");
+            }
+            byte[] magicBytes = readRange(req.upload, start, 4);
+            if (magicBytes.length < 4) {
+                deleteQuietly(req.upload);
+                return Resp.error(400, "文件太小，不是有效的抓包文件");
+            }
+            int magic = ((magicBytes[0] & 0xff) << 24) | ((magicBytes[1] & 0xff) << 16)
+                    | ((magicBytes[2] & 0xff) << 8) | (magicBytes[3] & 0xff);
+            String format;
             if (magic == 0x0a0d0d0a) {
                 format = "pcapng";
             } else if (magic == 0xa1b2c3d4 || magic == 0xd4c3b2a1
@@ -321,12 +404,7 @@ public final class WebServer implements Closeable {
                 deleteQuietly(req.upload);
                 return Resp.error(400, "文件头不是 pcap/pcapng，请确认选择的是抓包文件");
             }
-        } catch (IOException e) {
-            deleteQuietly(req.upload);
-            return Resp.error(500, "读取上传文件失败：" + e.getMessage());
-        }
 
-        try {
             Path dir = Paths.get("data", "uploads");
             Files.createDirectories(dir);
             Path target = dir.resolve(System.currentTimeMillis() + "-" + name).normalize();
@@ -334,7 +412,12 @@ public final class WebServer implements Closeable {
                 deleteQuietly(req.upload);
                 return Resp.error(400, "文件名不合法");
             }
-            Files.move(req.upload, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            if (!multipart && start == 0 && end == size) {
+                Files.move(req.upload, target, StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                copyRange(req.upload, target, start, end);
+                deleteQuietly(req.upload);
+            }
             pruneUploads(dir);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("ok", true);
@@ -345,8 +428,64 @@ public final class WebServer implements Closeable {
             return Resp.json(out);
         } catch (IOException e) {
             deleteQuietly(req.upload);
-            return Resp.error(500, "保存上传文件失败：" + e.getMessage());
+            return Resp.error(500, "读取上传文件失败：" + e.getMessage());
         }
+    }
+
+    private static final byte[] CRLF2 = {'\r', '\n', '\r', '\n'};
+    private static final byte[] CRLF_DASH = {'\r', '\n', '-', '-'};
+
+    /** 读取文件 [offset, offset+len) 的字节（用于解析文件头/尾）。 */
+    private static byte[] readRange(Path p, long offset, int len) throws IOException {
+        byte[] buf = new byte[len];
+        try (RandomAccessFile raf = new RandomAccessFile(p.toFile(), "r")) {
+            if (offset > 0) raf.seek(offset);
+            int n = raf.read(buf);
+            return n == len ? buf : java.util.Arrays.copyOf(buf, Math.max(0, n));
+        }
+    }
+
+    /** 把 [start, end) 区间复制到目标文件（大文件流式拷贝，不读进堆）。 */
+    private static void copyRange(Path src, Path dst, long start, long end) throws IOException {
+        try (InputStream in = Files.newInputStream(src);
+             OutputStream os = Files.newOutputStream(dst)) {
+            long skip = start;
+            while (skip > 0) {
+                long s = in.skip(skip);
+                if (s <= 0) { in.read(); s = 1; }
+                skip -= s;
+            }
+            byte[] buf = new byte[64 * 1024];
+            long left = end - start;
+            while (left > 0) {
+                int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+                if (n < 0) break;
+                os.write(buf, 0, n);
+                left -= n;
+            }
+        }
+    }
+
+    private static int indexOf(byte[] data, byte[] pat, int from) {
+        outer:
+        for (int i = Math.max(0, from); i <= data.length - pat.length; i++) {
+            for (int j = 0; j < pat.length; j++) {
+                if (data[i + j] != pat[j]) continue outer;
+            }
+            return i;
+        }
+        return -1;
+    }
+
+    private static int lastIndexOf(byte[] data, byte[] pat) {
+        outer:
+        for (int i = data.length - pat.length; i >= 0; i--) {
+            for (int j = 0; j < pat.length; j++) {
+                if (data[i + j] != pat[j]) continue outer;
+            }
+            return i;
+        }
+        return -1;
     }
 
     private static void deleteQuietly(Path p) {
@@ -562,6 +701,89 @@ public final class WebServer implements Closeable {
                     if (mod == null) return Resp.error(404, "未知模块");
                     return Resp.json(mod.stop());
                 }
+                case "/api/settings/terminal-token" -> {
+                    if ("GET".equals(req.method)) return Resp.error(405, "该接口需要 POST 请求");
+                    Settings.save(Map.of("terminalToken", java.util.UUID.randomUUID().toString()
+                            .replace("-", "") + java.util.UUID.randomUUID().toString().replace("-", "")));
+                    Terminal.auditEvent("local", "token-rotate", "口令已重新生成");
+                    return Resp.json(Map.of("ok", true, "terminalToken", Settings.terminalToken()));
+                }
+                case "/api/settings" -> {
+                    if ("GET".equals(req.method)) return Resp.json(settingsView());
+                    Map<String, String> patch = Json.flatParse(new String(req.body, StandardCharsets.UTF_8));
+                    Settings.save(patch);
+                    Map<String, Object> ok = new LinkedHashMap<>();
+                    ok.put("ok", true);
+                    ok.put("settings", settingsView());
+                    return Resp.json(ok);
+                }
+                case "/api/targeted" -> {
+                    if ("GET".equals(req.method)) {
+                        return Resp.error(405, "该接口需要 POST 请求");
+                    }
+                    Map<String, String> body = Json.flatParse(new String(req.body, StandardCharsets.UTF_8));
+                    long no;
+                    try {
+                        no = Long.parseLong(body.getOrDefault("no", "0"));
+                    } catch (NumberFormatException e) {
+                        return Resp.error(400, "报文号格式错误");
+                    }
+                    PacketRecord p = engine.findPacket(no);
+                    if (p == null) return Resp.error(404, "报文已从缓冲区淘汰，换个报文再试");
+                    String action = body.getOrDefault("action", "scan");
+                    Map<String, String> args = new LinkedHashMap<>();
+                    String module;
+                    switch (action) {
+                        case "scan" -> {
+                            module = "tcp-scan";
+                            args.put("target", p.dst);
+                            args.put("ports", String.valueOf(p.dport));
+                            args.put("timeoutMs", "120");
+                        }
+                        case "http" -> {
+                            module = "flow-http";
+                            args.put("host", p.dst);
+                            args.put("port", String.valueOf(p.dport));
+                            args.put("b64", java.util.Base64.getEncoder()
+                                    .encodeToString(p.payload == null ? new byte[0] : p.payload));
+                        }
+                        case "http-session" -> {
+                            module = "flow-http";
+                            args.put("host", p.dst);
+                            args.put("port", String.valueOf(p.dport));
+                            args.put("b64list", java.util.Base64.getEncoder()
+                                    .encodeToString(sessionPayload(p.flowKey)));
+                            int n = sessionPayload(p.flowKey).length;
+                            if (n == 0) return Resp.error(400, "这条流里没有可重放的 HTTP 请求");
+                        }
+                        case "arp" -> {
+                            module = "arp-mitm";
+                            args.put("target", p.src);
+                            args.put("gateway", p.dst);
+                        }
+                        case "dns" -> {
+                            module = "dns-spoof";
+                            args.put("domain", hostOf(p));
+                            args.put("ip", Settings.load().getOrDefault("dnsSpoofIp", "10.0.0.1"));
+                        }
+                        case "ech" -> {
+                            module = "ech-probe";
+                            args.put("host", p.dst);
+                            args.put("port", String.valueOf(p.dport));
+                            args.put("sni", hostOf(p));
+                        }
+                        default -> {
+                            return Resp.error(400, "未知动作：" + action);
+                        }
+                    }
+                    com.netdpi.offense.OffenseModule mod = com.netdpi.offense.OffenseRegistry.find(module);
+                    if (mod == null) return Resp.error(404, "模块不存在：" + module);
+                    Map<String, Object> r = mod.start(args);
+                    r.put("module", module);
+                    r.put("target", p.src + " → " + p.dst + ":" + p.dport);
+                    r.put("action", action);
+                    return Resp.json(r);
+                }
                 case "/api/offense" -> {
                     return Resp.json(com.netdpi.offense.OffenseRegistry.describe());
                 }
@@ -584,7 +806,11 @@ public final class WebServer implements Closeable {
                 case "/api/analysis" -> {
                     int no = intParam(req, "no", 0, 0, Integer.MAX_VALUE);
                     String flow = req.query.getOrDefault("flow", "");
-                    Alerts.Alert alert = engine.findAlert(no, flow);
+                    String rule = req.query.getOrDefault("rule", "");
+                    long ts = longParam(req, "ts", 0);
+                    Alerts.Alert alert = rule.isEmpty()
+                            ? engine.findAlert(no, flow)
+                            : engine.findAlertByRule(rule, ts);
                     PacketRecord subject = no > 0 ? engine.findPacket(no) : engine.lastPacketOfFlow(flow);
                     if (alert == null && subject == null) {
                         return Resp.error(404, "找不到对应的告警或报文（可能已被环形缓冲淘汰）");
@@ -728,6 +954,15 @@ public final class WebServer implements Closeable {
         return "/api/start".equals(path) || "/api/stop".equals(path) || "/api/clear".equals(path);
     }
 
+    private long longParam(Req req, String name, long def) {
+        try {
+            String v = req.query.get(name);
+            return v == null || v.isBlank() ? def : Long.parseLong(v.trim());
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
     private int intParam(Req req, String name, int def, int min, int max) {
         try {
             int v = Integer.parseInt(req.query.getOrDefault(name, String.valueOf(def)));
@@ -803,6 +1038,161 @@ public final class WebServer implements Closeable {
         ws.start();
     }
 
+    /** 终端通道：白名单 → 口令 → 认证超时 → shell；空闲超过配置时间自动回收。 */
+    private void upgradeTerm(Req req, Socket socket, InputStream in, OutputStream out) throws IOException {
+        String ip = socket.getInetAddress() == null ? "?" : socket.getInetAddress().getHostAddress();
+        var allow = AllowList.parse(Settings.terminalAllow());
+        if (!AllowList.contains(allow, socket.getInetAddress())) {
+            Terminal.auditEvent(ip, "denied", "不在白名单：" + Settings.terminalAllow());
+            writeResponse(out, Resp.error(403, "终端未对该地址开放（可在设置里加白名单）"));
+            return;
+        }
+        long[] fail = TERM_FAILS.get(ip);
+        if (fail != null && fail[1] > System.currentTimeMillis()) {
+            long left = (fail[1] - System.currentTimeMillis()) / 1000;
+            Terminal.auditEvent(ip, "locked", "尝试连接，锁定剩余 " + left + "s");
+            writeResponse(out, Resp.error(429, "认证失败次数过多，请 " + left + " 秒后再试"));
+            return;
+        }
+
+        Ws ws = upgradeFrames(req, socket, in, out);
+        if (ws == null) return;
+        String token = Settings.terminalToken();
+
+        // 认证阶段：3 秒内必须发来正确的 {t:"auth"}，否则断开
+        java.util.concurrent.atomic.AtomicBoolean authed = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicReference<Terminal> termRef = new java.util.concurrent.atomic.AtomicReference<>();
+        ws.onText = text -> {
+            java.util.Map<String, String> m;
+            try {
+                m = Json.flatParse(text);
+            } catch (RuntimeException e) {
+                m = new java.util.HashMap<>();
+            }
+            if (!authed.get()) {
+                String given = m.getOrDefault("d", "");
+                if ("auth".equals(m.getOrDefault("t", "")) && constantEquals(given, token)) {
+                    authed.set(true);
+                    long[] f = TERM_FAILS.get(ip);
+                    if (f != null) f[0] = 0;
+                    Terminal.auditEvent(ip, "auth-ok", "口令正确，会话开始");
+                    try {
+                        Terminal t = Terminal.start(line -> ws.send("{\"t\":\"out\",\"d\":" + Json.write(line) + "}"));
+                        termRef.set(t);
+                        ws.send("{\"t\":\"auth\",\"ok\":true,\"d\":\"认证通过\"}");
+                        ws.send("{\"t\":\"out\",\"d\":" + Json.write("[NetDPI 终端] 工作目录 "
+                                + java.nio.file.Paths.get("").toAbsolutePath() + "，输入命令回车执行；exit 结束") + "}");
+                        startIdleWatch(ws, t, ip);
+                    } catch (IOException e) {
+                        ws.send("{\"t\":\"out\",\"d\":" + Json.write("[启动 shell 失败] " + e.getMessage()) + "}");
+                        ws.close();
+                    }
+                } else {
+                    long[] f = TERM_FAILS.computeIfAbsent(ip, k -> new long[2]);
+                    f[0]++;
+                    if (f[0] >= TERM_MAX_FAILS) f[1] = System.currentTimeMillis() + TERM_LOCK_MS;
+                    Terminal.auditEvent(ip, "auth-fail", "第 " + f[0] + " 次口令错误");
+                    ws.send("{\"t\":\"auth\",\"ok\":false,\"d\":\"口令错误（第 " + f[0] + " 次）\"}");
+                    if (f[0] >= TERM_MAX_FAILS) ws.close();
+                }
+                return;
+            }
+            Terminal term = termRef.get();
+            if (term == null) return;
+            switch (m.getOrDefault("t", "in")) {
+                case "in" -> term.input(m.getOrDefault("d", "").replace("\r", "").replace("\n", ""));
+                case "ctrl" -> {
+                    String d = m.getOrDefault("d", "");
+                    if (!d.isEmpty()) term.control(d.charAt(0));
+                }
+                case "kill" -> {
+                    term.close();
+                    Terminal.auditEvent(ip, "lock", "用户主动锁定");
+                    ws.close();
+                }
+                default -> { }
+            }
+        };
+        ws.setOnClose(() -> {
+            Terminal t = termRef.get();
+            if (t != null) t.close();
+            Terminal.auditEvent(ip, "close", authed.get() ? "会话结束" : "未认证断开");
+        });
+        ws.send("{\"t\":\"need-auth\",\"d\":" + Json.write("请输入终端口令（"
+                + Settings.terminalAuthSec() + " 秒内有效，可重试）") + "}");
+        // 认证超时：超过窗口就断开
+        Thread timeout = new Thread(() -> {
+            try {
+                Thread.sleep(Settings.terminalAuthSec() * 1000L);
+            } catch (InterruptedException ignore) {
+                return;
+            }
+            if (!authed.get()) {
+                Terminal.auditEvent(ip, "auth-timeout", Settings.terminalAuthSec() + " 秒内未认证");
+                ws.close();
+            }
+        }, "term-auth-timeout");
+        timeout.setDaemon(true);
+        timeout.start();
+    }
+
+    /** 空闲回收：每 30 秒检查一次，超过配置秒数就关会话。 */
+    private void startIdleWatch(Ws ws, Terminal term, String ip) {
+        int idleSec = Settings.terminalIdleSec();
+        Thread t = new Thread(() -> {
+            try {
+                while (ws.isOpen() && term.alive()) {
+                    Thread.sleep(30_000);
+                    if (term.idleMs() > idleSec * 1000L) {
+                        ws.send("{\"t\":\"out\",\"d\":" + Json.write("[空闲 " + idleSec + "s，会话已回收]") + "}");
+                        Terminal.auditEvent(ip, "idle-close", "空闲超过 " + idleSec + "s");
+                        term.close();
+                        ws.close();
+                        return;
+                    }
+                }
+            } catch (InterruptedException ignore) {
+            }
+        }, "term-idle");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static boolean constantEquals(String a, String b) {
+        if (a == null || b == null) return false;
+        return java.security.MessageDigest.isEqual(
+                a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** 完成 WebSocket 握手并返回 Ws（/ws 与 /ws/term 共用）。 */
+    private Ws upgradeFrames(Req req, Socket socket, InputStream in, OutputStream out) throws IOException {
+        String key = req.headers.getOrDefault("sec-websocket-key", "");
+        if (key.isEmpty()) {
+            writeResponse(out, Resp.error(400, "缺少 Sec-WebSocket-Key"));
+            return null;
+        }
+        String accept;
+        try {
+            java.security.MessageDigest sha1 = java.security.MessageDigest.getInstance("SHA-1");
+            accept = java.util.Base64.getEncoder().encodeToString(
+                    sha1.digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+                            .getBytes(StandardCharsets.ISO_8859_1)));
+        } catch (Exception e) {
+            writeResponse(out, Resp.error(500, "握手失败"));
+            return null;
+        }
+        String resp = "HTTP/1.1 101 Switching Protocols\r\n"
+                + "Upgrade: websocket\r\n"
+                + "Connection: Upgrade\r\n"
+                + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
+        out.write(resp.getBytes(StandardCharsets.ISO_8859_1));
+        out.flush();
+        socket.setSoTimeout(0);
+        Ws ws = new Ws(socket, in, out);
+        ws.start();
+        return ws;
+    }
+
     /** 一个 WebSocket 连接：写线程负责串行发送，读线程处理 ping / close。 */
     private final class Ws implements Closeable {
         private final Socket socket;
@@ -810,6 +1200,8 @@ public final class WebServer implements Closeable {
         private final OutputStream out;
         private final LinkedBlockingQueue<String> queue = new LinkedBlockingQueue<>(3000);
         private volatile boolean open = true;
+        volatile java.util.function.Consumer<String> onText;
+        private volatile Runnable onClose;
 
         Ws(Socket socket, InputStream in, OutputStream out) {
             this.socket = socket;
@@ -845,6 +1237,14 @@ public final class WebServer implements Closeable {
             }
         }
 
+        boolean isOpen() {
+            return open;
+        }
+
+        void setOnClose(Runnable r) {
+            this.onClose = r;
+        }
+
         private void readLoop() {
             try {
                 while (open) {
@@ -877,7 +1277,9 @@ public final class WebServer implements Closeable {
                     if (masked) {
                         for (int i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
                     }
-                    if (opcode == 0x8) {
+                    if (opcode == 0x1 && onText != null) {
+                        onText.accept(new String(payload, StandardCharsets.UTF_8));
+                    } else if (opcode == 0x8) {
                         writeFrame(0x8, new byte[0]);
                         break;
                     } else if (opcode == 0x9) {
@@ -887,6 +1289,13 @@ public final class WebServer implements Closeable {
             } catch (IOException ignore) {
             } finally {
                 close();
+                Runnable r = onClose;
+                if (r != null) {
+                    try {
+                        r.run();
+                    } catch (RuntimeException ignore) {
+                    }
+                }
             }
         }
 

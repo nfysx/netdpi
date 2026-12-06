@@ -20,10 +20,10 @@ def build(pages=None, out=None):
         "NetDPI",
         "网络流量检测与深度包检测系统\n架构设计说明书",
         [
-            ("文档类型", "架构设计文档（SAD）"),
-            ("项目名称", "NetDPI（Java 实现的流量检测 / DPI 实验系统）"),
-            ("课程", "Java 程序设计实验"),
-            ("版本", "V1.0"),
+            ("文档编号", "NetDPI-SAD-001"),
+            ("文档类型", "架构设计说明书（SAD）"),
+            ("产品名称", "NetDPI 网络流量检测与深度包检测系统"),
+            ("版本 / 状态", "V1.0 / 已发布"),
             ("日期", "2026-11-29"),
             ("技术栈", "JDK 17+（零第三方依赖）· 手写 HTTP/WebSocket · 原生 HTML/CSS/JS"),
         ],
@@ -37,9 +37,9 @@ def build(pages=None, out=None):
     p(doc, "本系统的设计目标可以拆成四条，并按此顺序取舍：")
     bullets(doc, [
         "**能讲清楚**：每个判断（域名、凭据、指纹、风险标签）都要能追溯到具体报文与具体字段，而不是一个黑箱分数。",
-        "**能跑起来**：解压即用、双击即开；机房没有 Npcap 或没有管理员权限时，用 pcap 文件回放同样能完整走一遍解析链路。",
+        "**能跑起来**：解压即用、双击即开；目标环境没有 Npcap 或没有管理员权限时，用 pcap 文件回放同样能完整走一遍解析链路。",
         "**不越界**：全程被动、不解密、不外发；默认只监听本机，抓到的内容只留在内存。",
-        "**可验证**：能力、边界、健壮性三套检查能用一条命令跑完，输出可贴进报告，也可作为答辩证据。",
+        "**可验证**：能力、边界、健壮性三套检查能用一条命令跑完，输出可贴进工单与发布记录，也可作为回归依据。",
     ])
 
     h2(doc, "1.2  设计原则")
@@ -75,7 +75,7 @@ def build(pages=None, out=None):
         ["DPI 层", "按流维护状态，解析 L7，产出指纹与标签", "Inspector、Reassembler、Http、Tls、Dns、Classifier", "app / info / dpi / findings / verdict"],
         ["聚合层", "统计、会话、告警", "Stats、Flows、Alerts", "概览数据、会话表、告警对象"],
         ["分发层", "HTTP API + WebSocket 广播", "WebServer", "JSON / 静态资源 / WS 帧"],
-        ["表现层", "渲染与交互", "web/index.html、app.js、style.css", "7 个页面"],
+        ["表现层", "渲染与交互", "web/index.html、app.js、style.css、motion.css", "10 个页面（工业风 + 响应式）"],
     ], widths=[2.0, 4.6, 5.2, 3.6], cap="表 2-1  分层职责", size=9, center_cols=[0])
 
     h2(doc, "2.3  包结构与依赖")
@@ -209,13 +209,13 @@ def build(pages=None, out=None):
         ["/api/start", "POST", "启动采集", "mode=demo/live/file"],
         ["/api/stop", "POST", "停止采集", "写操作强制 POST，否则 405"],
         ["/api/clear", "POST", "清空数据", "重置状态与统计"],
-        ["/api/sample", "GET", "生成测试 pcap", "写入 samples/demo.pcap（测试/答辩用）"],
+        ["/api/sample", "GET", "生成测试 pcap", "写入 samples/demo.pcap（测试/回归用）"],
         ["/api/upload", "POST", "上传 pcap/pcapng", "请求体为文件字节（≤256 MB），落盘 data/uploads 并返回路径"],
         ["/ws", "GET(Upgrade)", "WebSocket", "推送 packets / alert / tick"],
     ], widths=[3.6, 2.4, 4.2, 5.2], cap="表 3-6  HTTP 接口", size=8.5, center_cols=[0, 1])
 
     h2(doc, "3.8  前端应用")
-    p(doc, "前端是单页应用：左侧导航切换 7 个视图，顶部是数据源与 BPF 控制条，右侧是实时 KPI。"
+    p(doc, "前端是单页应用：左侧导航切换 10 个视图，顶部是数据源与 BPF 控制条，右侧是实时 KPI。"
            "数据来源分三条：首屏 `/api/overview` 一次性拉全量、定时 ticker 拉统计、WebSocket 增量推送报文与告警。")
     table(doc, ["视图", "内容", "刷新方式"], [
         ["总览仪表盘", "KPI、60 秒吞吐曲线（Canvas）、应用分布、Top Talker、最近告警", "1 秒 tick"],
@@ -244,7 +244,7 @@ def build(pages=None, out=None):
            "预热期间只学习不判定。持久化用 TSV 而不是 JSON：零依赖、可 diff、可人工修，"
            "JSON 只在服务端有 writer 没有 parser。")
 
-    h2(doc, "3.12  性能要点与评审结论")
+    h2(doc, "3.12  性能要点与优化结论")
     table(doc, ["要点", "做法", "收益"], [
         ["快路径零分配", "应答包且无 SNI/JA4 直接返回共享 NONE；非新事件不构造 Result", "基线开销从 55% 降到 20%"],
         ["淡出判定去 exp", "exp(−age/τ)<0.05 等价于 age>τ·ln20，热路径只做比较", "每包省 3 次 Math.exp"],
@@ -255,23 +255,64 @@ def build(pages=None, out=None):
     ], widths=[3.2, 7.6, 4.6], cap="表 3-11  性能与健壮性要点", size=9, center_cols=[0])
 
     h2(doc, "3.11  攻击侧模块")
-    p(doc, "`com.netdpi.offense` 提供 4 个可执行模块，统一继承 `ProcessModule`（启动外部进程、采集输出、回收进程）："
-           "报文重放（tcpreplay）、ARP 中间人（arpspoof/bettercap）、DNS 应答伪造（dnsspoof）、Wi-Fi 握手采集（airodump-ng）。")
+    p(doc, "`com.netdpi.offense` 提供 9 个可执行模块，分两类、共用同一套接口与审计，默认启用（--no-offense 关闭）：")
+    table(doc, ["类型", "模块", "实现方式", "依赖"], [
+        ["纯 Java 内置", "TCP 连接扫描 tcp-scan", "Socket connect 逐端口探测，只统计 open/closed", "无"],
+        ["纯 Java 内置", "HTTP 请求重放 http-replay", "从 pcap 提取明文请求，按 Host 重建连接并写入", "无"],
+        ["纯 Java 内置", "ECH 主动探测 ech-probe", "差分发 plain / 带 ECH 扩展的 ClientHello；有配置时用 HPKE 封装内层", "无"],
+        ["纯 Java 内置", "DNS 隧道模拟 dns-tunnel", "手写 DNS 报文，向指定解析器发长随机子域查询", "无"],
+        ["纯 Java 内置", "定向/会话重放 flow-http", "重发选中报文的请求；b64list 按序发整条会话并维护 Cookie 罐，响应支持 chunked", "无"],
+        ["外部工具封装", "报文重放 packet-replay", "tcpreplay 按速率重放指定 pcap", "tcpreplay"],
+        ["外部工具封装", "ARP 中间人 arp-mitm", "arpspoof / bettercap 双向欺骗", "arpspoof 等"],
+        ["外部工具封装", "DNS 应答伪造 dns-spoof", "dnsspoof + 临时 hosts 文件", "dnsspoof"],
+        ["外部工具封装", "Wi-Fi 握手采集 wifi-handshake", "airodump-ng 抓握手到 cap 文件", "aircrack-ng"],
+    ], widths=[2.6, 4.0, 6.6, 2.2], cap="表 3-10  攻击侧模块清单", size=9, center_cols=[0, 3])
+    p(doc, "纯 Java 模块继承 `JavaModule`（守护线程 + 停止标志 + 200 行环形缓冲），外部工具模块继承 `ProcessModule`"
+           "（启动子进程、采集输出、回收进程）。两者对外表现一致，界面与 API 不需要区分。")
     table(doc, ["要点", "实现"], [
-        ["状态不写死", "disabled（无 --offense）/ unavailable（工具不在）/ ready / running / stopped，全部由运行时判定"],
+        ["状态不写死", "unavailable（工具不在）/ ready / running / stopped，全部由运行时判定；ENABLED 由 -Dnetdpi.offense 控制（默认开）"],
+        ["参数化目标", "tcp-scan 默认 127.0.0.1，http-replay 默认 samples/demo.pcap，dns-tunnel 默认 127.0.0.1:53，避免误打外部目标"],
         ["工具可覆盖", "-Dnetdpi.tool.<模块id>=路径；Windows 的 .bat/.cmd 自动用 cmd /c 包装"],
-        ["生命周期", "start 返回 pid 与命令行；stop 先 destroyForcibly 子树再回收，输出进 200 行环形缓冲"],
-        ["审计", "每次 start/stop 追加 data/offense-audit.log（时间 / 模块 / 动作 / 命令行）"],
+        ["生命周期", "start 返回 pid 或“已启动”；stop 先停止线程/销毁子进程再回收，输出进 200 行环形缓冲"],
+        ["审计", "每次 start/stop 追加 data/offense-audit.log（时间 / 模块 / 动作 / 参数或命令行）"],
         ["接口", "GET /api/offense；POST /api/offense/plan|start|stop；界面「使用说明」页可直接点"],
-        ["可替换性", "想改成纯 Java 发原始帧，只覆写 launch()，接口与 UI 不变"],
-    ], widths=[3.0, 12.4], cap="表 3-10  攻击侧模块设计", size=9, center_cols=[0])
+        ["可替换性", "外部工具模块换实现只覆写 launch()；纯 Java 模块只覆写 run()，接口与 UI 不变"],
+        ["输出联动", "模块每行输出过 FindingsBridge：可达目标→RECON_FINDING，模板命中→VULN_FINDING，认证材料→CRED_CAPTURE，"
+                    "与规则告警同列并可展开预分析"],
+        ["防洪峰", "按「规则+主机+端口」去重；同分钟同类超 20 条只发一条 *_BURST 聚合，避免扫描把告警列表刷满"],
+        ["长期跑", "环形缓冲默认 400 行（可调），溢出计 dropped；timeoutSec 到点自动 stop 并写 timeout 审计"],
+        ["可观测", "info() 暴露 lines / dropped / elapsedMs / progress / startedAt，界面能判断在跑/被截断/已完成"],
+    ], widths=[3.0, 12.4], cap="表 3-11  攻击侧模块设计", size=9, center_cols=[0])
+
+    h2(doc, "3.13  网页终端与设置")
+    p(doc, "终端把「攻击侧不必回命令行」做成默认能力：页面里一个 WebSocket 连到本地 shell，命令写审计，"
+           "并可对访问来源、口令、空闲时间做约束。设置页承载 ECHConfig 与终端参数，落盘 data/settings.json。")
+    table(doc, ["层", "实现", "失败时的行为"], [
+        ["白名单", "terminalAllow（CIDR 列表，默认回环）", "升级前直接 403，审计 [denied]"],
+        ["口令", "terminalToken（首次访问生成 24 字节随机 hex），WS 首帧 {t:auth}，常数时间比较",
+         "计失败次数，3 秒窗口内可重试"],
+        ["失败锁定", "同 IP 连续 5 次错误", "锁 5 分钟，连接返回 429，审计 [locked]"],
+        ["认证窗口", "terminalAuthSec（默认 30s，5–300 可调）", "超时断开并审计 [auth-timeout]"],
+        ["空闲回收", "terminalIdleSec（默认 600s），每 30 秒检查", "关闭 shell，审计 [idle-close]"],
+        ["生命周期", "close() 先 destroy 子进程（cmd 拉起的 java/python）再 destroy 父进程", "不留孤儿进程"],
+        ["编码", "Windows 用 GBK（cmd 默认代码页）、Linux 用 UTF-8；读侧按字节缓冲再解码", "中文命令不再乱码或触发 More?"],
+        ["审计", "data/terminal-audit.log：事件带 IP 与原因，命令行单独成行", "可直接作为操作凭据"],
+    ], widths=[2.4, 8.6, 5.6], cap="表 3-12  终端鉴权与生命周期", size=8.5, center_cols=[0])
+    table(doc, ["设置项", "默认", "作用"], [
+        ["echConfig", "空", "ECHConfigList（base64），ech-probe 未显式传参时自动采用"],
+        ["dnsSpoofIp", "10.0.0.1", "「DNS 投毒」动作伪造的应答地址"],
+        ["terminalToken", "自动生成", "终端口令；页面可重新生成，旧口令立即失效"],
+        ["terminalAllow", "127.0.0.1/32,::1/128", "终端白名单（CIDR，逗号分隔）"],
+        ["terminalIdleSec / terminalAuthSec", "600 / 30", "空闲回收与认证窗口"],
+    ], widths=[3.6, 3.4, 9.6], cap="表 3-13  设置项", size=8.5, center_cols=[0])
+    p(doc, "设置存服务端而不是 localStorage：ECH 探测由后端发起，配置必须后端可读；也避免把可能带隐私含义的值写进浏览器存储。")
 
     h2(doc, "3.9  预分析引擎")
     p(doc, "预分析把“命中一条规则”升级成“一份能自证的分析”。它不调用任何模型、不联网，而是用规则知识库 + 真实观测字段拼装结论，"
            "因此离线可用、结论可复现，且每条依据都能落到具体报文序号。")
     table(doc, ["字段", "内容", "来源"], [
         ["结论 verdict", "一句话说明“谁对谁做了什么”，数值全部来自观测", "规则模板 + 报文/流统计"],
-        ["置信度 confidence", "规则基线 + 证据强度（关联报文数、字段一致性），并解释加分项", "规则基线表 + 证据计数"],
+        ["置信度 confidence", "规则基线 + 证据强度（关联报文数、字段一致性），并解释每一项正向因子", "规则基线表 + 证据计数"],
         ["判定依据 evidence", "规则命中、触发报文、DPI 字段、报文结论、关联报文时间跨度", "PacketRecord / dpi / findings"],
         ["相关报文 related", "同流 ±30 秒内的报文；扫描类补同源其它目标端口，最多 14 条", "环形缓冲快照"],
         ["时间线 timeline", "按秒聚合的报文数量与涉及的应用", "相关报文"],
@@ -280,9 +321,9 @@ def build(pages=None, out=None):
         ["建议核查 nextSteps", "可直接执行的下一步，含 tcpdump 过滤与指纹查表", "规则知识库"],
         ["误报可能 / 影响面", "明确哪些正常场景也会触发，以及最坏后果", "规则知识库"],
     ], widths=[3.2, 7.4, 5.0], cap="表 3-8  预分析输出的字段", size=9, center_cols=[0])
-    p(doc, "知识库覆盖 16 条告警规则；未命中规则的报文则走“DPI 视角”的分析分支：按 enc.labels（ECH/TLS_IN_TLS/高熵/分片…）、"
+    p(doc, "知识库覆盖 12 条告警规则；未命中规则的报文则走“DPI 视角”的分析分支：按 enc.labels（ECH/TLS_IN_TLS/高熵/分片…）、"
            "应用层协议与指纹生成结论与建议，并给出 55 分起的置信度，标签越多分越高。")
-    p(doc, "所有输出都可一键转为 Markdown（含依据与建议），便于直接贴进实验报告或工单。")
+    p(doc, "所有输出都可一键转为 Markdown（含依据与建议），便于直接贴进工单或分析记录。")
 
     # ------------------------------------------------------------------ 4
     h1(doc, "4  数据模型")
@@ -317,7 +358,7 @@ def build(pages=None, out=None):
     table(doc, ["结构", "字段", "说明"], [
         ["Flow（会话）", "a/b 端点、app、host、upBytes/downBytes、packets、tcpState、firstMs/lastMs", "按五元组聚合并双向统计"],
         ["Alert", "ts、severity、rule、title、detail、src/dst、flowKey、packetNo", "可定位到具体报文"],
-        ["Alert 规则", "PORT_SCAN、SYN_FLOOD、ICMP_FLOOD、DNS_TUNNEL、CLEARTEXT_CRED、BIG_FLOW、SCAN_UA、TELNET、MAC_CHANGE、ENCRYPTED_TUNNEL、ENCAPSULATED_TLS、ECH_ESNI、HIGH_ENTROPY_TRAFFIC、FRAGMENTED_HELLO、DOH_TRAFFIC、KEYWORD_HIT", "16 条内置规则，冷却时间 15~60 秒"],
+        ["Alert 规则", "PORT_SCAN、SYN_FLOOD、ICMP_FLOOD、DNS_TUNNEL、CLEARTEXT_CRED、TRAFFIC_SPIKE、HIGH_ENTROPY_TRAFFIC、ENCAPSULATED_TLS、FRAGMENTED_HELLO、ECH_ESNI、DOH_TRAFFIC、KEYWORD_HIT", "16 条内置规则，冷却时间 15~60 秒"],
     ], widths=[2.4, 8.6, 4.4], cap="表 4-3  会话与告警", size=9, center_cols=[0])
 
     h2(doc, "4.4  TLS 握手信息")
@@ -407,8 +448,6 @@ def build(pages=None, out=None):
         ["ICMP_FLOOD", "5 秒内 ICMP ≥100", "中", "30 s"],
         ["DNS_TUNNEL", "查询名超长或标签超长", "高", "60 s"],
         ["CLEARTEXT_CRED", "出现明文凭据", "高", "15 s"],
-        ["BIG_FLOW", "单流上行 > 5 MB", "中", "60 s"],
-        ["ENCRYPTED_TUNNEL", "加密评分 ≥8", "高", "60 s"],
         ["ENCAPSULATED_TLS", "检测到内层 ClientHello", "高", "30 s"],
         ["ECH_ESNI", "握手含 ECH 扩展", "中", "60 s"],
         ["HIGH_ENTROPY_TRAFFIC", "未知协议熵 > 7.5", "中", "60 s"],

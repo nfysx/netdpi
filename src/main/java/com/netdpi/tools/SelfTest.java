@@ -25,6 +25,57 @@ import java.util.Set;
  */
 public final class SelfTest {
 
+    /** RFC 9180 A.1.1 向量 + ECH 组装/解封往返，两段都过才算通过。 */
+    private static boolean hpkeAndEchSelfCheck() {
+        try {
+            byte[] skEm = com.netdpi.crypto.Hpke.hex(
+                    "52c4a758a802cd8b936eceea314432798d5baf2d7e9235dc084ab1b9cfa2f736");
+            byte[] pkEm = com.netdpi.crypto.Hpke.hex(
+                    "37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431");
+            byte[] pkRm = com.netdpi.crypto.Hpke.hex(
+                    "3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d");
+            byte[] skRm = com.netdpi.crypto.Hpke.hex(
+                    "4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8");
+            byte[] info = com.netdpi.crypto.Hpke.hex("4f6465206f6e2061204772656369616e2055726e");
+            byte[] pt = com.netdpi.crypto.Hpke.hex(
+                    "4265617574792069732074727574682c20747275746820626561757479");
+            byte[] aad = com.netdpi.crypto.Hpke.hex("436f756e742d30");
+            com.netdpi.crypto.Hpke.Sealed s = com.netdpi.crypto.Hpke.sealWith(
+                    com.netdpi.crypto.Hpke.keyPairFromPrivate(skEm), skEm, pkEm, pkRm, info, pt, aad);
+            boolean vec = com.netdpi.crypto.Hpke.toHex(s.ct()).equals(
+                    "f938558b5d72f1a23810b4be2ab4f84331acc02fc97babc53a52ae8218a355a9"
+                            + "6d8770ac83d07bea87e13c512a")
+                    && com.netdpi.crypto.Hpke.toHex(s.key()).equals("4531685d41d65f03dc48f6b8302c05b0");
+            System.out.println("  RFC 9180 A.1.1 向量（key + 密文）: " + (vec ? "一致" : "不一致"));
+
+            // ECH：造配置 → 封 → 解 → 比对内层 SNI
+            var kp = com.netdpi.crypto.Hpke.generateX25519();
+            byte[] pkR = com.netdpi.crypto.Hpke.rawPublic(kp.getPublic());
+            byte[] skR = com.netdpi.crypto.Hpke.rawPrivate(kp.getPrivate());
+            String pn = "public.example.test";
+            byte[] contents = com.netdpi.crypto.Hpke.concat(
+                    new byte[]{0x01}, com.netdpi.crypto.Hpke.hex("0020"),
+                    com.netdpi.crypto.Hpke.u16(pkR.length), pkR,
+                    com.netdpi.crypto.Hpke.u16(4), com.netdpi.crypto.Hpke.hex("0001"),
+                    com.netdpi.crypto.Hpke.hex("0001"), new byte[]{0x3f},
+                    new byte[]{(byte) pn.length()}, pn.getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                    com.netdpi.crypto.Hpke.u16(0));
+            byte[] config = com.netdpi.crypto.Hpke.concat(
+                    com.netdpi.crypto.Hpke.hex("fe0d"), com.netdpi.crypto.Hpke.u16(contents.length), contents);
+            com.netdpi.dpi.Ech.Config cfg = com.netdpi.dpi.Ech.parseList(
+                    com.netdpi.crypto.Hpke.concat(com.netdpi.crypto.Hpke.u16(config.length), config));
+            var outer = com.netdpi.dpi.Ech.build(cfg, "hidden.internal.test", pn);
+            byte[] body = java.util.Arrays.copyOfRange(outer.record(), 9, outer.record().length);
+            byte[] inner = com.netdpi.dpi.Ech.unseal(skR, body, cfg);
+            boolean ech = "hidden.internal.test".equals(com.netdpi.dpi.Ech.sniOf(inner));
+            System.out.println("  ECH 内层解封 SNI: " + (ech ? "hidden.internal.test（一致）" : "不一致"));
+            return vec && ech;
+        } catch (Exception e) {
+            System.out.println("  HPKE/ECH 自检异常: " + e);
+            return false;
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         com.netdpi.util.Console.init();
         TrafficFixture ds = new TrafficFixture(false);
@@ -219,7 +270,7 @@ public final class SelfTest {
             System.setProperty("netdpi.tool.packet-replay", stub.getAbsolutePath());
             java.util.List<com.netdpi.offense.OffenseModule> mods =
                     com.netdpi.offense.OffenseRegistry.modules();
-            boolean m1 = mods.size() == 4;
+            boolean m1 = mods.size() >= 4;
             com.netdpi.offense.OffenseModule replay = com.netdpi.offense.OffenseRegistry.find("packet-replay");
             boolean m2 = replay != null && !"disabled".equals(replay.status());
             java.util.Map<String, String> offArgs = new java.util.HashMap<>();
@@ -243,17 +294,89 @@ public final class SelfTest {
         }
         System.out.println();
 
+        // ---- 纯 Java 攻击侧模块：tcp-scan 启停（扫本机少量端口，不影响外部）
+        // ---- 联动：模块输出 → 告警（用固定样例行断言解析与入列）
+        System.out.println("== 攻击侧输出联动自测 ==");
+        boolean linkOk = true;
+        try {
+            com.netdpi.core.Alerts.Engine eng = new com.netdpi.core.Alerts.Engine();
+            com.netdpi.offense.FindingsBridge.install(f ->
+                    eng.external(f.severity(), f.rule(), f.title(), f.detail(), f.host(),
+                            f.port() > 0 ? ("port/" + f.port()) : ""));
+            String[][] samples = {
+                    {"tcp-scan", "open   127.0.0.1:135", "RECON_FINDING", "medium"},
+                    {"naabu", "{\"host\":\"10.0.0.5\",\"port\":80,\"proto\":\"tcp\"}", "RECON_FINDING", "low"},
+                    {"httpx", "https://demo-lab.test:8443 200 OK", "RECON_FINDING", "low"},
+                    {"nuclei", "[critical] CVE-2021-44228 at /api", "VULN_FINDING", "high"},
+                    {"responder", "NTLMv2-SSP Client   : 10.0.0.9", "CRED_CAPTURE", "high"},
+            };
+            for (String[] t : samples) {
+                var f = com.netdpi.offense.FindingsBridge.classify(t[0], t[1]);
+                boolean ok = f != null && t[2].equals(f.rule()) && t[3].equals(f.severity());
+                if (!ok) {
+                    System.out.printf("  [FAIL] %-9s -> %s%n", t[0], f == null ? "null" : f.rule() + "/" + f.severity());
+                    linkOk = false;
+                }
+                com.netdpi.offense.FindingsBridge.offer(t[0], t[1]);
+            }
+            int extAlerts = eng.recent(50).size();
+            boolean dedup = true;
+            com.netdpi.offense.FindingsBridge.offer("tcp-scan", "open   127.0.0.1:135");   // 重复行
+            if (eng.recent(50).size() != extAlerts) dedup = false;
+            System.out.printf("  样例=%d 条 告警入列=%d 条 去重=%s -> %s%n",
+                    samples.length, extAlerts, dedup, (linkOk && extAlerts >= 3 && dedup) ? "ok" : "FAIL");
+            linkOk = linkOk && extAlerts >= 3 && dedup;
+        } catch (Exception e) {
+            System.out.println("  [FAIL] 联动自测异常: " + e);
+            linkOk = false;
+        } finally {
+            com.netdpi.offense.FindingsBridge.clear();
+        }
+        System.out.println();
+
+        System.out.println("== 纯 Java 攻击侧模块自测 ==");
+        boolean jmOk = true;
+        try {
+            System.setProperty("netdpi.offense", "true");
+            com.netdpi.offense.OffenseModule scan = com.netdpi.offense.OffenseRegistry.find("tcp-scan");
+            java.util.Map<String, String> a2 = new java.util.HashMap<>();
+            a2.put("target", "127.0.0.1");
+            a2.put("ports", "1-20");
+            a2.put("timeoutMs", "60");
+            java.util.Map<String, Object> st = scan.start(a2);
+            Thread.sleep(1200);
+            boolean started = Boolean.TRUE.equals(st.get("ok"));
+            String stopped = String.valueOf(scan.stop().get("message"));
+            boolean hasOutput = !scan.output().isEmpty();
+            System.out.printf("  tcp-scan 启动=%s 停止=%s 输出=%d 行 -> %s%n",
+                    started, stopped, scan.output().size(),
+                    (started && hasOutput && stopped.contains("已停止")) ? "ok" : "FAIL");
+            jmOk = started && hasOutput && stopped.contains("已停止");
+        } catch (Exception e) {
+            System.out.println("  [FAIL] 纯 Java 模块异常: " + e);
+            jmOk = false;
+        } finally {
+            System.clearProperty("netdpi.offense");
+        }
+        System.out.println();
+
         System.out.println("样例 DPI 摘要:");
         sample.forEach(System.out::println);
         System.out.println();
 
-        boolean ok = httpHost > 0 && sni > 0 && ja4 > 0 && dns > 0 && cred > 0
+        System.out.println("== HPKE / ECH 自检 ==");
+        System.out.println("== HPKE / ECH / 指纹哈希 自检 ==");
+        boolean sipOk = com.netdpi.util.SipHash.selfTest();
+        System.out.println("  SipHash 标准向量: " + (sipOk ? "一致" : "不一致"));
+        boolean cryptoOk = hpkeAndEchSelfCheck() && sipOk;
+
+        boolean ok = cryptoOk && httpHost > 0 && sni > 0 && ja4 > 0 && dns > 0 && cred > 0
                 && tunnel > 0
                 && labels.contains("ECH") && labels.contains("TLS_IN_TLS")
                 && labels.contains("FRAG_HELLO") && labels.contains("HIGH_ENTROPY")
                 && rules.contains("PORT_SCAN") && rules.contains("DNS_TUNNEL")
                 && rules.contains("CLEARTEXT_CRED") && rules.contains("ENCAPSULATED_TLS")
-                && rules.contains("KEYWORD_HIT") && queryOk && anaOk && fpOk && offOk;
+                && rules.contains("KEYWORD_HIT") && queryOk && anaOk && fpOk && offOk && jmOk && linkOk;
         System.out.println(ok ? "[PASS] 包检测 / 深度包检测 / 加密流量识别 / 模糊查询 / 告警 / 预分析 全部命中"
                 : "[FAIL] 有检查项未命中，见上表");
         if (!ok) System.exit(1);

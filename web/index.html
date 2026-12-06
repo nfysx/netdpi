@@ -2,28 +2,32 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NetDPI · Java 流量检测与深度包检测实验系统</title>
-  <link rel="stylesheet" href="/style.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>NetDPI · 流量检测与深度包检测</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="motion.css">
 </head>
 <body>
 <div id="app">
+
+  <!-- 左侧索引条：01…08，技术标签式导航 -->
   <aside>
     <div class="brand">
       <h1>NetDPI</h1>
-      <small>Java 流量检测 · DPI 实验系统</small>
+      <small>FIELD TERMINAL / 1.1</small>
     </div>
-
     <nav id="nav">
-      <button data-view="dash" class="active"><span class="ico">◈</span>总览仪表盘</button>
-      <button data-view="packets"><span class="ico">≡</span>数据包检测</button>
-      <button data-view="flows"><span class="ico">⇄</span>会话流表</button>
-      <button data-view="dpi"><span class="ico">◎</span>深度包检测</button>
-      <button data-view="query"><span class="ico">⌕</span>模糊查询</button>
-      <button data-view="alerts"><span class="ico">⚠</span>安全告警</button>
-      <button data-view="help"><span class="ico">?</span>使用说明</button>
+      <button data-view="dashboard" title="总览" class="active"><span class="idx">01</span><span class="lb">总览</span></button>
+      <button data-view="packets" title="包检测"><span class="idx">02</span><span class="lb">包检测</span></button>
+      <button data-view="flows" title="会话"><span class="idx">03</span><span class="lb">会话</span></button>
+      <button data-view="dpi" title="深度检测"><span class="idx">04</span><span class="lb">深度检测</span></button>
+      <button data-view="query" title="查询"><span class="idx">05</span><span class="lb">查询</span></button>
+      <button data-view="alerts" title="告警"><span class="idx">06</span><span class="lb">告警</span></button>
+      <button data-view="offense" title="攻击侧"><span class="idx">07</span><span class="lb">攻击侧</span></button>
+      <button data-view="term" title="终端"><span class="idx">08</span><span class="lb">终端</span></button>
+      <button data-view="settings" title="设置"><span class="idx">09</span><span class="lb">设置</span></button>
+      <button data-view="help" title="说明"><span class="idx">10</span><span class="lb">说明</span></button>
     </nav>
-
     <div class="side-foot">
       <span class="dot" id="liveDot"></span>
       <span id="sideStatus">正在连接…</span>
@@ -31,247 +35,219 @@
   </aside>
 
   <main>
+    <!-- 顶部控制带 -->
     <header class="topbar">
       <div class="ctl">
         <label>数据源
           <select id="mode">
             <option value="live">实时网卡</option>
-            <option value="file">pcap 文件回放</option>
+            <option value="file">pcap 文件</option>
           </select>
         </label>
-        <label id="ifaceWrap" hidden>网卡接口
+        <label id="ifaceWrap" hidden>网卡
           <select id="iface"></select>
         </label>
         <label id="fileWrap" hidden>pcap 文件
           <input type="file" id="file" accept=".pcap,.pcapng">
         </label>
         <span id="fileInfo" class="fileinfo" hidden></span>
-        <button class="btn" id="btnSampleFile" hidden title="不用上传，直接回放内置样例">用样例</button>
-        <label id="filterWrap">BPF 过滤
-          <input id="filter" placeholder="例如 tcp port 80">
+        <button class="btn" id="btnSampleFile" hidden>用样例</button>
+        <label>BPF 过滤
+          <input id="filter" placeholder="tcp port 80">
         </label>
-        <button class="btn primary" id="btnStart">开始抓包</button>
-        <button class="btn" id="btnStop">停止</button>
-        <button class="btn danger" id="btnClear">清空</button>
+        <div class="run-actions">
+          <button class="btn primary" id="btnStart">开始</button>
+          <button class="btn" id="btnStop">停止</button>
+          <button class="btn danger" id="btnClear">清空</button>
+        </div>
       </div>
       <div class="kpis" id="kpis"></div>
     </header>
 
     <section class="views">
-      <!-- ================= 总览 ================= -->
-      <div class="view active" id="view-dash">
+
+      <!-- 01 总览 -->
+      <div class="view active" id="view-dashboard">
         <div id="dashNotice"></div>
-        <div class="grid c2">
-          <div class="card">
-            <h3>流量吞吐（近 60 秒）<span class="tag" id="rateTag">0 pps</span></h3>
+        <div class="grid">
+          <div class="card col-8 scan">
+            <h3>吞吐 / 近 60 秒 <span class="tag" id="rateTag">0 pps</span></h3>
             <canvas id="chart" height="150"></canvas>
-            <div class="sub" style="margin-top:6px">
-              <span style="color:#22d3ee">━</span> 包速率 pps&nbsp;&nbsp;
-              <span style="color:#a78bfa">━</span> 字节速率 B/s
-            </div>
           </div>
-          <div class="card">
-            <h3>应用层协议分布 <span class="tag">DPI 识别结果</span></h3>
+          <div class="card col-4">
+            <h3>应用分布</h3>
             <div class="bars" id="appBars"><div class="empty">暂无数据</div></div>
           </div>
-        </div>
-
-        <div class="grid c2b" style="margin-top:12px">
-          <div class="card">
-            <h3>Top Talker（按流量排序）</h3>
-            <div class="table-wrap" style="max-height:280px">
+          <div class="card col-7">
+            <h3>Top Talker</h3>
+            <div class="table-wrap" style="max-height:260px">
               <table>
-                <thead><tr><th>IP</th><th>报文</th><th>入站</th><th>出站</th></tr></thead>
+                <thead><tr><th>源</th><th>目的</th><th>应用</th><th>字节</th></tr></thead>
                 <tbody id="talkers"><tr><td colspan="4" class="empty">暂无数据</td></tr></tbody>
               </table>
             </div>
           </div>
-          <div class="card">
+          <div class="card col-5">
             <h3>最近告警 <span class="tag" id="alertCountTag">0</span></h3>
             <div class="alert-list" id="dashAlerts"><div class="empty">暂无告警</div></div>
           </div>
         </div>
       </div>
 
-      <!-- ================= 数据包 ================= -->
+      <!-- 02 包检测 -->
       <div class="view" id="view-packets">
         <div class="card">
+          <h3>报文列表 <span class="count" id="pktCount">0 条</span></h3>
           <div class="toolbar">
             <input id="pktSearch" placeholder="搜索 IP / 端口 / 协议 / 域名 / 内容…">
             <select id="pktProto">
               <option value="all">全部协议</option>
-              <option value="TCP">TCP</option>
-              <option value="UDP">UDP</option>
-              <option value="ICMP">ICMP</option>
-              <option value="ARP">ARP</option>
-              <option value="HTTP">HTTP</option>
-              <option value="TLS">TLS</option>
-              <option value="DNS">DNS</option>
+              <option value="tcp">TCP</option>
+              <option value="udp">UDP</option>
+              <option value="icmp">ICMP</option>
+              <option value="http">HTTP</option>
+              <option value="tls">TLS</option>
+              <option value="dns">DNS</option>
+              <option value="arp">ARP</option>
             </select>
-            <span class="count" id="pktCount">0 条</span>
           </div>
           <div class="table-wrap">
             <table>
-              <thead>
-              <tr>
-                <th style="width:64px">#</th>
-                <th style="width:96px">时间</th>
-                <th>源地址</th>
-                <th>目的地址</th>
-                <th style="width:64px">协议</th>
-                <th style="width:74px">应用</th>
-                <th style="width:56px">长度</th>
-                <th>摘要（包检测 / DPI）</th>
-              </tr>
-              </thead>
-              <tbody id="pktRows"><tr><td colspan="8" class="empty">暂无报文，点击"开始抓包"</td></tr></tbody>
+              <thead><tr>
+                <th>序号</th><th>时间</th><th>源</th><th>目的</th><th>协议</th><th>应用</th><th>长度</th><th>摘要</th>
+              </tr></thead>
+              <tbody id="pktRows"><tr><td colspan="8" class="empty">暂无报文，点击「开始」</td></tr></tbody>
             </table>
           </div>
         </div>
       </div>
 
-      <!-- ================= 会话 ================= -->
+      <!-- 03 会话 -->
       <div class="view" id="view-flows">
         <div class="card">
+          <h3>会话流表 <span class="count" id="flowCount">0 条会话</span></h3>
           <div class="toolbar">
             <input id="flowSearch" placeholder="搜索 IP / 域名 / 协议…">
-            <span class="count" id="flowCount">0 条会话</span>
           </div>
           <div class="table-wrap">
             <table>
-              <thead>
-              <tr>
-                <th style="width:70px">协议</th>
-                <th style="width:96px">应用</th>
-                <th>通信双方</th>
-                <th>主机 / 域名</th>
-                <th style="width:74px">报文</th>
-                <th style="width:86px">字节</th>
-                <th style="width:86px">状态</th>
-                <th style="width:96px">最后活动</th>
-              </tr>
-              </thead>
+              <thead><tr>
+                <th>源</th><th>目的</th><th>应用</th><th>域名</th><th>报文</th><th>字节</th><th>状态</th><th>起止</th>
+              </tr></thead>
               <tbody id="flowRows"><tr><td colspan="8" class="empty">暂无会话</td></tr></tbody>
             </table>
           </div>
         </div>
       </div>
 
-      <!-- ================= DPI ================= -->
+      <!-- 04 深度检测 -->
       <div class="view" id="view-dpi">
-        <div class="notice">深度包检测结果：从载荷中还原的 HTTP 主机、DNS 查询、TLS SNI / JA3 指纹与明文凭据。</div>
-        <div class="grid c2b">
-          <div class="card">
-            <h3>HTTP 访问域名 <span class="tag" id="httpTag">0</span></h3>
-            <div class="table-wrap" style="max-height:260px">
-              <table><thead><tr><th>Host</th><th style="width:70px">报文</th><th style="width:80px">字节</th></tr></thead>
-                <tbody id="httpHosts"><tr><td colspan="3" class="empty">暂无</td></tr></tbody></table>
+        <div class="grid">
+          <div class="card col-6">
+            <h3>HTTP 域名 <span class="tag" id="httpTag">0</span></h3>
+            <div class="table-wrap" style="max-height:240px">
+              <table><thead><tr><th>Host</th><th>次数</th><th>字节</th></tr></thead>
+                <tbody id="httpHosts"><tr><td colspan="2" class="empty">暂无</td></tr></tbody></table>
             </div>
           </div>
-          <div class="card">
-            <h3>TLS SNI（加密流量的域名）<span class="tag" id="sniTag">0</span></h3>
-            <div class="table-wrap" style="max-height:260px">
-              <table><thead><tr><th>SNI</th><th style="width:70px">报文</th><th style="width:80px">字节</th></tr></thead>
-                <tbody id="sniRows"><tr><td colspan="3" class="empty">暂无</td></tr></tbody></table>
+          <div class="card col-6">
+            <h3>TLS SNI <span class="tag" id="sniTag">0</span></h3>
+            <div class="table-wrap" style="max-height:240px">
+              <table><thead><tr><th>SNI</th><th>次数</th><th>字节</th></tr></thead>
+                <tbody id="sniRows"><tr><td colspan="2" class="empty">暂无</td></tr></tbody></table>
             </div>
           </div>
-        </div>
-        <div class="grid c2b" style="margin-top:12px">
-          <div class="card">
-            <h3>DNS 查询记录 <span class="tag" id="dnsTag">0</span></h3>
-            <div class="table-wrap" style="max-height:260px">
-              <table><thead><tr><th>域名</th><th style="width:70px">次数</th></tr></thead>
+          <div class="card col-4">
+            <h3>DNS 查询 <span class="tag" id="dnsTag">0</span></h3>
+            <div class="table-wrap" style="max-height:240px">
+              <table><thead><tr><th>域名</th><th>类型 / 应答</th></tr></thead>
                 <tbody id="dnsRows"><tr><td colspan="2" class="empty">暂无</td></tr></tbody></table>
             </div>
           </div>
-          <div class="card">
-            <h3>JA3 指纹（客户端 TLS 指纹）</h3>
-            <div class="table-wrap" style="max-height:260px">
-              <table><thead><tr><th>JA3 (MD5)</th><th style="width:70px">次数</th></tr></thead>
-                <tbody id="ja3Rows"><tr><td colspan="2" class="empty">暂无</td></tr></tbody></table>
+          <div class="card col-4">
+            <h3>明文凭据 <span class="tag" id="credTag">0</span></h3>
+            <div class="table-wrap" style="max-height:240px">
+              <table><thead><tr><th>协议 / 字段</th><th>值（脱敏）</th><th>端点</th></tr></thead>
+                <tbody id="credRows"><tr><td colspan="2" class="empty">暂无</td></tr></tbody></table>
             </div>
           </div>
-        </div>
-        <div class="card" style="margin-top:12px">
-          <h3>明文凭据嗅探结果 <span class="tag" id="credTag">0</span></h3>
-          <div class="table-wrap" style="max-height:240px">
-            <table><thead><tr><th>凭据</th><th>来源会话</th></tr></thead>
-              <tbody id="credRows"><tr><td colspan="2" class="empty">暂无</td></tr></tbody></table>
-          </div>
-        </div>
-
-        <div class="grid c2b" style="margin-top:12px">
-          <div class="card">
-            <h3>JA4 指纹（加密流量识别） <span class="tag">FoxIO 规范</span></h3>
-            <div class="table-wrap" style="max-height:220px">
-              <table><thead><tr><th>JA4</th><th style="width:70px">次数</th></tr></thead>
-                <tbody id="ja4Rows"><tr><td colspan="2" class="empty">暂无 TLS 握手</td></tr></tbody></table>
-            </div>
-          </div>
-          <div class="card">
-            <h3>加密流量特征标签 <span class="tag" id="labelTag">0</span></h3>
-            <div class="table-wrap" style="max-height:220px">
-              <table><thead><tr><th>标签</th><th style="width:70px">报文</th><th style="width:80px">字节</th></tr></thead>
+          <div class="card col-4">
+            <h3>加密特征标签 <span class="tag" id="labelTag">0</span></h3>
+            <div class="table-wrap" style="max-height:240px">
+              <table><thead><tr><th>标签</th><th>次数</th><th>字节</th></tr></thead>
                 <tbody id="labelRows"><tr><td colspan="3" class="empty">暂无</td></tr></tbody></table>
             </div>
           </div>
-        </div>
-
-        <div class="grid c2b" style="margin-top:12px">
-          <div class="card">
-            <h3>JA4 客户端归类 <span class="tag" id="ja4ClientTag">指纹库</span></h3>
-            <div class="table-wrap" style="max-height:200px">
-              <table><thead><tr><th>客户端 / 类别</th><th style="width:70px">次数</th></tr></thead>
+          <div class="card col-4">
+            <h3>JA3 指纹</h3>
+            <div class="table-wrap" style="max-height:220px">
+              <table><thead><tr><th>JA3</th><th>次数</th></tr></thead>
+                <tbody id="ja3Rows"><tr><td colspan="2" class="empty">暂无指纹</td></tr></tbody></table>
+            </div>
+          </div>
+          <div class="card col-4">
+            <h3>JA4 指纹</h3>
+            <div class="table-wrap" style="max-height:220px">
+              <table><thead><tr><th>JA4</th><th>次数</th></tr></thead>
+                <tbody id="ja4Rows"><tr><td colspan="2" class="empty">暂无 TLS 握手</td></tr></tbody></table>
+            </div>
+          </div>
+          <div class="card col-4">
+            <h3>JA4 客户端归类</h3>
+            <div class="table-wrap" style="max-height:220px">
+              <table><thead><tr><th>客户端</th><th>次数</th></tr></thead>
                 <tbody id="ja4ClientRows"><tr><td colspan="2" class="empty">暂无 TLS 握手</td></tr></tbody></table>
             </div>
-            <div class="hint">精确识别需要把已知完整 JA4 写进 <code>rules/ja4-known.txt</code>；内置条目只做结构级归类。</div>
           </div>
-          <div class="card">
+          <div class="card col-12">
+            <h3>设备画像（按 TCP 指纹聚类）</h3>
+            <div class="table-wrap" style="max-height:220px">
+              <table><thead><tr><th>设备指纹</th><th>客户端 IP</th><th>时钟偏移</th><th>IP ID</th><th>JA4</th><th>报文</th></tr></thead>
+                <tbody id="deviceRows"><tr><td colspan="6" class="empty">暂无设备</td></tr></tbody></table>
+            </div>
+          </div>
+          <div class="card col-6">
+            <h3>统一指纹（JA4 + TCP）</h3>
+            <div class="table-wrap" style="max-height:220px">
+              <table><thead><tr><th>指纹</th><th>报文数</th><th>字节</th></tr></thead>
+                <tbody id="unifiedRows"><tr><td colspan="3" class="empty">暂无 TCP 流量</td></tr></tbody></table>
+            </div>
+          </div>
+          <div class="card col-12">
             <h3>环境基线 <span class="tag" id="baselineTag">学习期</span></h3>
-            <div class="table-wrap" style="max-height:200px">
-              <table><thead><tr><th>维度</th><th style="width:90px">已见</th></tr></thead>
+            <div class="table-wrap" style="max-height:220px">
+              <table><thead><tr><th>类型</th><th>条目</th></tr></thead>
                 <tbody id="baselineRows"><tr><td colspan="2" class="empty">暂无</td></tr></tbody></table>
             </div>
-            <div class="hint">基线内的“首次出现”才会被判为新；前 60 秒只学习不判定。</div>
           </div>
         </div>
       </div>
 
-      <!-- ================= 模糊查询 ================= -->
+      <!-- 05 查询 -->
       <div class="view" id="view-query">
         <div class="card">
-          <h3>报文模糊查询 <span class="tag">子串 / 正则 / 十六进制掩码 / CIDR / 相似度</span></h3>
+          <h3>模糊查询 <span class="count" id="queryCount">尚未查询</span></h3>
           <div class="toolbar">
             <input id="queryInput" placeholder='例如：hex:16 03 01　或　host:*.demo-lab.test　或　~"GET /admin"'>
             <button class="btn primary" id="btnQuery">查询</button>
-            <span class="count" id="queryCount">尚未查询</span>
           </div>
           <div class="sub" id="queryHelp"></div>
           <div class="toolbar" style="margin-top:8px" id="queryExamples"></div>
-          <div class="table-wrap" style="margin-top:6px">
+          <div class="table-wrap">
             <table>
-              <thead>
-              <tr>
-                <th style="width:62px">得分</th>
-                <th style="width:62px">#</th>
-                <th style="width:96px">时间</th>
-                <th>源</th>
-                <th>目的</th>
-                <th style="width:60px">协议</th>
-                <th style="width:72px">应用</th>
-                <th>摘要</th>
-                <th>匹配原因</th>
-              </tr>
-              </thead>
-              <tbody id="queryRows"><tr><td colspan="9" class="empty">输入表达式后点“查询”</td></tr></tbody>
+              <thead><tr>
+                <th>得分</th><th>序号</th><th>时间</th><th>源</th><th>目的</th><th>协议</th><th>应用</th><th>摘要</th><th>命中原因</th>
+              </tr></thead>
+              <tbody id="queryRows"><tr><td colspan="9" class="empty">输入表达式后点「查询」</td></tr></tbody>
             </table>
           </div>
         </div>
       </div>
 
-      <!-- ================= 告警 ================= -->
+      <!-- 06 告警 -->
       <div class="view" id="view-alerts">
         <div class="card">
+          <h3>安全告警 <span class="count" id="alertCount">0 条告警</span></h3>
           <div class="toolbar">
             <select id="alertSev">
               <option value="all">全部级别</option>
@@ -279,125 +255,207 @@
               <option value="medium">中危</option>
               <option value="low">低危</option>
             </select>
-            <span class="count" id="alertCount">0 条告警</span>
           </div>
           <div class="alert-list" id="alertList"><div class="empty">暂无告警</div></div>
         </div>
       </div>
 
-      <!-- ================= 说明 ================= -->
-      <div class="view" id="view-help">
-        <div class="card help">
-          <h2>这个程序做了什么</h2>
-          <p>这是一个纯 Java（JDK 17+，零第三方依赖）的网络流量检测程序，包含三层能力：</p>
-          <ul>
-            <li><b>流量信息采集</b>：实时抓取网卡原始帧（通过 dumpcap / tcpdump 输出 pcap 流），也支持离线回放 pcap / pcapng 文件。程序不再合成任何模拟流量，看到的每条报文都来自真实网卡或你指定的抓包文件。</li>
-            <li><b>包检测（Packet Inspection）</b>：逐层解析 Ethernet → IPv4/IPv6（含分片标记、VLAN）→ TCP/UDP/ICMP/ARP，还原五元组、序列号、标志位、窗口等头部字段。</li>
-            <li><b>深度包检测（DPI）</b>：重组 TCP 流后解析应用层载荷——HTTP 请求行/头部/Host/UA、DNS 查询名与应答、TLS ClientHello 中的 SNI / ALPN / 版本 / JA3 指纹，并识别明文凭据、DNS 隧道、端口扫描等风险。</li>
-          </ul>
-
-          <h2>三种数据源</h2>
-          <table>
-            <tr><th>模式</th><th>说明</th><th>依赖</th></tr>
-              <tr><td><code>实时网卡</code></td><td>调用 dumpcap（Windows 装 Npcap 或 Wireshark）或 tcpdump（Linux）抓本机网卡</td><td>抓包工具 + 权限</td></tr>
-            <tr><td><code>pcap 文件</code></td><td>在顶栏选择 <code>.pcap / .pcapng</code> 文件上传后回放（也可点“用样例”直接回放内置样本，无需上传）</td><td>无</td></tr>
-          </table>
-
-          <h2>实时抓包怎么开</h2>
-          <ul>
-            <li>Windows：安装 <b>Npcap</b>（Wireshark 自带），以<b>管理员</b>身份运行程序，选择"实时网卡"，接口选 <code>以太网</code> / <code>WLAN</code> 对应的编号。</li>
-            <li>Linux：<code>sudo tcpdump -D</code> 确认接口名，然后 <code>sudo linux/run-live.sh eth0</code>（或 <code>sudo java -cp linux/out com.netdpi.Main --mode live --iface eth0</code>）。</li>
-            <li>BPF 过滤留空表示抓全部；可填 <code>tcp port 80</code>、<code>udp port 53</code>、<code>host 192.168.1.5</code>。</li>
-          </ul>
-
-          <h2>命令行</h2>
-          <pre class="hexdump">windows\run.bat                         # 打开界面（默认不抓包，点"开始抓包"）
-windows\run-live.bat 15 "tcp port 443"    # 实时抓包（需管理员）
-linux/run-file.sh samples/demo.pcap      # 回放 pcap / pcapng
-java -cp windows\out com.netdpi.Main --sample   # 生成测试用 samples/demo.pcap 后退出</pre>
-
-          <h2>加密流量检测（参考公开研究，不做解密）</h2>
-          <ul>
-            <li><b>JA4 指纹</b>：<code>t13d1516h2_8daaf6152771_b186095e22b6</code> 三段结构——协议/版本/SNI 类型/套件数/扩展数/ALPN 首末字符，排序后套件列表的 SHA-256 前 12 位，排序后扩展 + 签名算法的 SHA-256 前 12 位。比 JA3 更抗随机化，用于在 SNI 不可见时仍能区分客户端。</li>
-            <li><b>ECH / ESNI</b>：ClientHello 携带 <code>0xfe0d</code>（或旧 <code>0xffce</code>）说明客户端试图加密 SNI，DPI 只能依赖指纹与流量特征。</li>
-            <li><b>封装式 TLS 握手</b>：在"非 TLS 载荷"的偏移 &gt;0 处发现内层 ClientHello，即 TLS-in-TLS 隧道（对应 USENIX Security '24 的 encapsulated TLS handshake 检测思路）。</li>
-            <li><b>记录分片 / 小记录</b>：ClientHello 跨多条记录、TLS 记录普遍 ≤16 字节，都是规避型代理的行为特征。</li>
-            <li><b>高熵未知协议</b>：非 TLS/HTTP 载荷平均熵 &gt; 7.5 bit/B，且端口非标准，判为疑似加密隧道（Shadowsocks / VMess 一类）。</li>
-            <li><b>DoH 与关键字</b>：SNI 命中已知 DoH 服务；Host / URI / UA / SNI / DNS 名命中关键字规则（GFW 式过滤的可配置演示）。</li>
-            <li><b>综合评分</b>：各项特征加权累加，≥8 分标记 <code>PROXY_SUSPECT</code> 并产生高危告警。</li>
-          </ul>
-
-          <h2>攻击侧（需 --offense）</h2>
-          <p>这里的模块会真正启动外部工具（tcpreplay / arpspoof / dnsspoof / airodump-ng），
-             每一个动作都写入 <code>data/offense-audit.log</code>。状态由运行时决定：工具存在即可用。</p>
-          <div class="table-wrap" style="max-height:260px">
-            <table><thead><tr><th>模块</th><th style="width:96px">状态</th><th>依赖 / 说明</th><th style="width:150px">操作</th></tr></thead>
-              <tbody id="offenseRows"><tr><td colspan="4" class="empty">未加载（打开本页自动读取）</td></tr></tbody></table>
+      <!-- 07 攻击侧 -->
+      <div class="view" id="view-offense">
+        <div class="off-head">
+          <h3 class="panel-head" style="margin:0">攻击侧模块 / 需 --offense</h3>
+          <div class="legend">
+            <span><span class="dot on" style="display:inline-block;margin-right:4px"></span>运行中</span>
+            <span><span class="dot" style="display:inline-block;margin-right:4px"></span>就绪 / 缺工具</span>
+            <span>输出会进入「安全告警」</span>
           </div>
-          <pre class="hexdump" id="offenseOut" style="max-height:160px">（模块输出会显示在这里）</pre>
-          <p class="muted">未加 <code>--offense</code> 时全部 disabled；接口：
-             <code>GET /api/offense</code>、<code>POST /api/offense/plan|start|stop</code>。</p>
-
-          <h2>告警与 DPI 的初步预分析</h2>
-          <p>每条告警、每个报文都能展开成一份可复核的分析结论，而不只是一行规则名：</p>
-          <ul>
-            <li><b>结论</b>：一句话说清"谁对谁做了什么"，模板由规则类型决定，数值全部来自真实观测；</li>
-            <li><b>置信度</b>：规则基线 + 多因子（关联报文条数、交叉印证、指纹可归因、基线新颖度、重复次数、反证惩罚），逐项列出加减分；</li>
-            <li><b>判定依据</b>：逐条列出触发报文、DPI 字段、报文结论，任何一条都能点开看原始报文；</li>
-            <li><b>相关报文与时间线</b>：同一特征涉及的报文按时间聚合，扫描类还会补同一来源的其它目标端口；</li>
-            <li><b>资产与指标</b>：IP、域名（Host/SNI/DNS）、UA、JA4、端口、脱敏后的凭据；</li>
-            <li><b>可能手法</b>：映射到 MITRE ATT&amp;CK（如 T1046 服务发现、T1572 协议隧道、T1048.003 DNS 外传）；</li>
-            <li><b>建议核查</b>：可直接执行的下一步（含 tcpdump 过滤、JA4 查表、终端定位进程等）；</li>
-            <li><b>误报可能与影响面</b>：明确指出哪些正常场景也会触发，避免"见警就慌"。</li>
-          </ul>
-          <p class="muted">入口：告警卡片上的"展开分析"、报文详情里的"生成预分析"；结论可一键复制成 Markdown 贴进报告。</p>
-
-          <h2>报文模糊查询</h2>
-          <p>类似 Wireshark 显示过滤器，但增加了相似度、掩码与 CIDR：</p>
-          <pre class="hexdump">keyword              子串（载荷 ASCII / 摘要 / 域名 / UA / 凭据）
-"a b"                带空格的字面串
-~"GET /admin"        相似度匹配（三元组重叠系数 ≥0.6）
-re:"GET /admin"      正则
-hex:16 03 ?? 01      十六进制掩码（?? 任意字节）
-ip:10.0.0.0/24       CIDR；也支持 ip:10.0.0.*
-host:*.demo-lab.test 域名通配（Host / SNI / DNS 名）
-port:443  proto:tcp  app:TLS  flags:SYN
-len>1000  entropy>7.2
--term                取反；or / | 表示"或"；空格表示"与"</pre>
-          <p class="muted">页面支持深链：<code>#q=&lt;表达式&gt;</code> 直接出查询结果，<code>#v=&lt;页面&gt;</code> 打开指定页面，<code>#p=&lt;报文号&gt;</code> 打开报文详情，<code>#a=&lt;序号&gt;</code> 打开第 N 条告警的预分析。</p>
-
-          <h2>DPI 判定依据（答辩要点）</h2>
-          <ul>
-            <li><b>HTTP</b>：TCP 重组后匹配 <code>METHOD /path HTTP/1.x</code> 与响应行，读取 <code>Host</code>、<code>User-Agent</code>、<code>Content-Type</code>；对 <code>Authorization: Basic</code> 做 Base64 解码，对 URI 中的 <code>password=</code> 等参数做提取。</li>
-            <li><b>TLS</b>：解析记录层 0x16 握手与 ClientHello 扩展，取 <code>server_name</code>(SNI)、<code>ALPN</code>、<code>supported_versions</code>，并按 JA3 规则拼接（版本,套件,扩展,曲线,点格式）后取 MD5。</li>
-            <li><b>DNS</b>：解析头部计数与名称（含压缩指针），提取查询名/类型/应答 A、AAAA；域名超长或单标签过长判为疑似隧道。</li>
-            <li><b>协议识别</b>：端口先验 + 载荷签名双判，例如 0x16 0x03 开头判 TLS、<code>GET </code> 判 HTTP、<code>SSH-</code> 判 SSH。</li>
-          </ul>
-
-          <h2>项目结构</h2>
-          <pre class="hexdump">src/main/java/com/netdpi/
-  Main.java                 入口与参数
-  pcap/PcapReader.java      纯 Java 解析 pcap / pcapng
-  capture/                  实时(dumpcap/tcpdump)、pcap 文件 两种数据源
-  decode/Decoder.java       链路/网络/传输层解析（包检测）
-  dpi/                      DNS / HTTP / TLS / 协议识别 / TCP 重组 / DPI 总控
-  core/                     Engine 流水线、Flows 流表、Stats 统计、Alerts 规则
-  web/WebServer.java        手写 HTTP + WebSocket 服务（推送实时数据）
-web/                        前端页面（原生 HTML/CSS/JS，无 CDN）</pre>
+          <button class="btn" id="btnOffRefresh" style="margin-left:auto">刷新状态</button>
+        </div>
+        <div class="grid">
+          <div class="col-12">
+            <div class="off-grid" id="offenseGrid">
+              <div class="empty">正在读取模块状态…</div>
+            </div>
+          </div>
+          <div class="col-12">
+            <div class="panel">
+              <h3>模块输出（最后 200 行）</h3>
+              <pre class="console" id="offenseOut">（启动模块后这里显示输出）</pre>
+            </div>
+          </div>
+          <div class="col-12">
+            <div class="panel">
+              <h3>说明</h3>
+              <div class="help-body" style="max-width:none">
+                <p>所有模块都支持无参数启动（用内置默认值）：TCP 扫描默认 127.0.0.1:1-200、HTTP 重放默认 samples/demo.pcap、DNS 隧道默认向 127.0.0.1:53 发 60 条查询，ARP 中间人无参数时只打印命令不发送。3 个纯 Java 内置模块（TCP 扫描 / HTTP 重放 / DNS 隧道模拟）不依赖任何外部程序，默认只对本机与样例抓包操作；
+                   另有 ECH 主动探测：默认做差分判断，提供 ECHConfig（base64）时会用 HPKE 封好内层再发，能给出「确认/无法确认」的结论与 4 个外部工具封装（tcpreplay / arpspoof / dnsspoof / airodump-ng），后者需要先安装对应工具，状态由运行时判定。攻击侧默认启用，可用 <code>--no-offense</code> 关闭。</p>
+                <p>每次启动与停止都会写入 <code>data/offense-audit.log</code>；模块输出中被识别为「可达目标 / 漏洞命中 / 认证材料」的行，
+                   会以 <code>RECON_FINDING</code>、<code>VULN_FINDING</code>、<code>CRED_CAPTURE</code> 进入告警页，可直接展开预分析。
+                   同类发现过多时只保留一条聚合提示，避免告警被刷屏。</p>
+                <p class="muted">长期运行参数：<code>-Dnetdpi.offense.maxOutput=400</code>（输出缓冲行数）、
+                   <code>-Dnetdpi.offense.timeoutSec=600</code>（自动停止）、<code>-Dnetdpi.offense.burstLimit=20</code>（每分钟逐条告警上限）。</p>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
+
+      <!-- 08 说明 -->
+      <div class="view" id="view-term">
+        <div class="card">
+          <h3>终端（工作目录 = 项目根目录）<span class="count" id="termState">未连接</span></h3>
+          <pre class="console" id="termOut" style="height:52vh;max-height:none">（切换到本页会自动连接）</pre>
+          <div class="toolbar" style="margin-top:10px">
+            <input id="termToken" placeholder="终端口令（在「设置」页查看）" autocomplete="off" spellcheck="false" style="max-width:280px">
+            <button class="btn" id="btnTermAuth">认证</button>
+            <input id="termIn" placeholder="输入命令后回车，例如：dir  /  git status" autocomplete="off" spellcheck="false">
+            <button class="btn primary" id="btnTermSend">执行</button>
+            <button class="btn" id="btnTermCtrlC">Ctrl+C</button>
+            <button class="btn danger" id="btnTermReconnect">重连</button>
+            <button class="btn" id="btnTermLock">锁定</button>
+          </div>
+          <div class="ana-sub" style="margin-top:8px">
+            终端输出按控制台代码页解码（Windows 用 GBK），中文命令不再乱码；命令写入 <code>data/terminal-audit.log</code>；终端需要口令（「设置」页可查看）并在白名单内才可用，空闲超时自动回收，连续 5 次口令错误锁定 5 分钟。
+          </div>
+        </div>
+      </div>
+
+      <div class="view" id="view-settings">
+        <div class="card">
+          <h3>设置（保存在服务端 data/settings.json）</h3>
+          <div style="display:grid;gap:12px;max-width:900px">
+            <label style="display:block">
+              <div class="ana-sub" style="margin-bottom:4px">ECHConfig（base64，来自 DNS HTTPS 记录的 <code>ech=</code>）</div>
+              <textarea id="setEchConfig" rows="5" placeholder="例如：AEb+DQBCBwAgACBuKnpEoYA4hNw9KOagq0oFOyUjAnDNrvWf2C0BTAyvfQAEAAEAAT8TcHVibGljLmV4YW1wbGUudGVzdAAA"
+                style="width:100%;background:#101010;color:var(--fg);border:1px solid var(--line-2);font-family:var(--mono);font-size:12px;padding:8px"></textarea>
+              <div class="ana-sub" style="margin-top:4px">
+                取值：<code>dig +short HTTPS example.com</code> 里的 <code>ech=</code> 参数，去掉引号直接粘贴；
+                保存后「攻击侧 → ech-probe」启动时会自动带上，做真正的 ECH 确认。
+              </div>
+            </label>
+            <label style="display:block;max-width:320px">
+              <div class="ana-sub" style="margin-bottom:4px">DNS 投毒用的伪造 IP（可选）</div>
+              <input id="setDnsIp" placeholder="10.0.0.1" style="width:100%">
+            </label>
+            <div style="border-top:1px solid var(--line);padding-top:12px">
+              <h3 style="margin:0 0 8px">终端加固</h3>
+              <label style="display:block">
+                <div class="ana-sub" style="margin-bottom:4px">终端口令（WS 认证用；重新生成后旧口令立即失效）</div>
+                <div style="display:flex;gap:8px;align-items:center">
+                  <input id="setTermToken" readonly style="flex:1;font-family:var(--mono)">
+                  <button class="btn" id="btnRotateToken">重新生成</button>
+                  <button class="btn" id="btnCopyToken">复制</button>
+                </div>
+              </label>
+              <label style="display:block;max-width:520px;margin-top:10px">
+                <div class="ana-sub" style="margin-bottom:4px">白名单（CIDR，逗号分隔；默认仅本机）</div>
+                <input id="setTermAllow" placeholder="127.0.0.1/32,::1/128" style="width:100%;font-family:var(--mono)">
+              </label>
+              <label style="display:block;max-width:220px;margin-top:10px">
+                <div class="ana-sub" style="margin-bottom:4px">空闲回收（秒）</div>
+                <input id="setTermIdle" placeholder="600" style="width:100%">
+              </label>
+            </div>
+            <div class="ana-actions" style="margin-top:0">
+              <button class="btn primary" id="btnSaveSettings">保存</button>
+              <span class="count" id="setState"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="view" id="view-help">
+        <div class="card">
+          <h3>使用说明</h3>
+          <div class="help-body">
+            <p>一个纯 Java（JDK 17+，零第三方依赖）的网络流量检测程序：实时抓包或回放 pcap，
+               完成包检测（L2–L4）与深度包检测（TCP 重组 + HTTP / TLS / DNS），用浏览器界面实时呈现，并按规则产生告警。</p>
+
+            <h2>两种数据源</h2>
+            <table>
+              <thead><tr><th>模式</th><th>说明</th><th>依赖</th></tr></thead>
+              <tbody>
+                <tr><td>实时网卡</td><td>调用 dumpcap（Windows 装 Npcap / Wireshark）或 tcpdump（Linux）抓本机网卡</td><td>抓包工具 + 权限</td></tr>
+                <tr><td>pcap 文件</td><td>在顶栏选择 <code>.pcap / .pcapng</code> 上传后回放（也可点「用样例」直接回放内置样本）</td><td>无</td></tr>
+              </tbody>
+            </table>
+
+            <h3>实时抓包</h3>
+            <ul>
+              <li>Windows：安装 <a href="https://npcap.com/" target="_blank" rel="noopener">Npcap</a>，以管理员身份运行，选择「实时网卡」，接口选 以太网 / WLAN 对应序号。</li>
+              <li>Linux：<code>sudo tcpdump -D</code> 确认接口名，然后 <code>sudo linux/run-live.sh eth0</code>。</li>
+              <li>BPF 过滤留空表示抓全部；可填 <code>tcp port 80</code>、<code>udp port 53</code>、<code>host 192.168.1.5</code>。</li>
+            </ul>
+
+            <h2>命令行</h2>
+<pre>windows\run.bat                      # 打开界面（默认不抓包）
+windows\run-live.bat 15 "tcp port 443"  # 实时抓包（需管理员）
+windows\run-file.bat samples\demo.pcap  # 回放 pcap
+java -cp windows\out com.netdpi.Main --sample   # 生成 samples/demo.pcap</pre>
+
+            <h2>加密流量检测（参考公开研究，不解密）</h2>
+            <ul>
+              <li><b>JA4 指纹</b>：三段结构（协议/版本/SNI 类型/套件数/扩展数/ALPN）× 排序后 SHA-256 前 12 位。</li>
+              <li><b>ECH / ESNI</b>：ClientHello 含 <code>0xfe0d</code>，SNI 被加密，只能靠指纹与流量特征判断。</li>
+              <li><b>封装式 TLS</b>：非 TLS 载荷的偏移 &gt; 0 处出现内层 ClientHello，即 TLS-in-TLS 隧道。</li>
+              <li><b>记录分片 / 小记录</b>：ClientHello 跨多条记录、记录普遍 ≤ 16 字节，是规避型代理的行为特征。</li>
+              <li><b>高熵未知协议</b>：非 TLS/HTTP 载荷平均熵 &gt; 7.5 bit/B 且端口非标准，判为疑似加密隧道。</li>
+              <li><b>DoH 与关键字</b>：SNI 命中已知 DoH 服务；Host / URI / UA / SNI / DNS 命中关键字规则。</li>
+              <li><b>综合评分</b>：各特征加权累加，≥ 8 分标记 <code>PROXY_SUSPECT</code> 并产生高危害警。</li>
+            </ul>
+
+            <h2>DPI 判定依据</h2>
+            <ul>
+              <li><b>HTTP</b>：TCP 重组后匹配 <code>METHOD /path HTTP/1.x</code>，读取 Host / UA / Content-Type；对 Authorization: Basic 做 Base64 解码，对 URI 中 <code>password=</code> 等参数做提取。</li>
+              <li><b>TLS</b>：解析记录层 0x16 握手与 ClientHello 扩展，取 SNI、ALPN、版本、套件列表，计算 JA3 / JA4。</li>
+              <li><b>DNS</b>：解析头部计数与名称（含压缩指针），提取查询名、类型、应答；超长标签判为疑似隧道。</li>
+            </ul>
+
+            <h2>设置</h2>
+            <p>「设置」页可填 <b>ECHConfig</b>（DNS HTTPS 记录里的 <code>ech=</code>，base64）与 DNS 投毒用的伪造 IP，
+               保存在服务端 <code>data/settings.json</code>；之后「攻击侧 → ech-probe」与「DNS 投毒」会自动使用。</p>
+
+            <h2>终端与定向攻击</h2>
+            <p>「终端」页是一个本地 shell（Windows 用 cmd，Linux 用 /bin/sh），通过 WebSocket 与后端相连，命令写入
+               <code>data/terminal-audit.log</code>；连接需要口令并在白名单内，空闲超时自动回收，连续 5 次口令错误锁定 5 分钟。
+               攻击侧模块的输出会实时镜像到「08 终端」，结束时右下角提示去哪看；报文详情里的「攻击侧动作」可以把选中的这条流量直接交给攻击侧：
+               端口扫描用目的 IP:端口、HTTP 重放原样重发该请求、会话重放把同一条流的多条请求按序发出并带 Cookie、DNS 投毒用该流的域名、ECH 探测该服务、ARP 中间人用这条流的两端地址。</p>
+
+            <h2>告警与预分析</h2>
+            <p>每条告警都能展开成一份可复核的结论：结论、置信度及依据、相关报文与时间线、IOC、MITRE ATT&amp;CK、建议核查、误报可能，可一键复制为 Markdown。</p>
+
+            <h2>项目结构</h2>
+<pre>src/main/java/com/netdpi/
+  Main.java            入口与参数
+  pcap/PcapReader.java 纯 Java 解析 pcap / pcapng
+  capture/             实时（dumpcap/tcpdump）、pcap 文件两种数据源
+  decode/Decoder.java  链路/网络/传输层解析（包检测）
+  dpi/                 DNS / HTTP / TLS / 协议识别 / TCP 重组 / DPI 总控
+  core/                Engine 流水线、Flows 流表、Stats 统计、Alerts 规则
+  analysis/            预分析、基线、JA4 指纹库
+  offense/             7 个攻击侧模块 + 审计
+  query/Fuzzy.java     模糊查询
+  web/WebServer.java   手写 HTTP + WebSocket + REST
+web/                   前端页面（原生 HTML/CSS/JS，无 CDN）</pre>
+
+            <h2>深链</h2>
+            <p><code>#q=表达式</code> 直接查询、<code>#v=页面</code> 打开指定页、<code>#p=报文号</code> 打开报文详情、<code>#a=序号</code> 打开第 N 条告警的预分析、<code>#m=模块id</code> 直接定位到攻击侧某模块（如 <code>#m=tcp-scan</code>）。</p>
+          </div>
+        </div>
+      </div>
+
     </section>
   </main>
-
-  <!-- 报文详情抽屉 -->
-  <div class="drawer" id="drawer">
-    <header>
-      <h3 id="drawerTitle">报文详情</h3>
-      <button class="close" id="drawerClose">关闭 ✕</button>
-    </header>
-    <div class="body" id="drawerBody"></div>
-  </div>
 </div>
-<script src="/app.js"></script>
+
+<div class="drawer" id="drawer">
+  <header>
+    <h3 id="drawerTitle">报文详情</h3>
+    <button class="close" id="drawerClose">关闭 ✕</button>
+  </header>
+  <div class="body" id="drawerBody"></div>
+</div>
+
+<script src="app.js"></script>
 </body>
 </html>

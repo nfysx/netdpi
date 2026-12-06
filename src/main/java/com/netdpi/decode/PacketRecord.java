@@ -35,6 +35,12 @@ public final class PacketRecord {
     public long seq;
     public long ack;
     public int window = -1;
+    /** TCP 选项签名（M1460,W10,S,TS 这种顺序串），用于统一指纹。 */
+    public String tcpOpt = "";
+    public int mss = -1;
+    /** TCP 时间戳选项（RFC 7323，单位通常是毫秒），用于估算时钟偏移。 */
+    public long tsVal = -1;
+    public long tsEcr = -1;
     public int tcpHeaderLen = -1;
     public int udpLen = -1;
     public int icmpType = -1;
@@ -107,6 +113,9 @@ public final class PacketRecord {
             m.put("seq", seq);
             m.put("ack", ack);
             m.put("window", window);
+        m.put("tcpOpt", tcpOpt);
+        m.put("mss", mss);
+        m.put("tsVal", tsVal);
             m.put("tcpHeaderLen", tcpHeaderLen);
             m.put("udpLen", udpLen);
             m.put("icmpType", icmpType);

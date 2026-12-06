@@ -22,6 +22,7 @@
     lastAnalysis: null,
     lastError: '',
     lastErrorAt: 0,
+    offensePollAt: 0,
     uploadPath: '',
     uploadName: '',
     queryHits: [],
@@ -184,6 +185,8 @@
     if (m) { openAlertAnalysis(Number(m[1])); return; }
     m = h.match(/^#v=([a-z]+)$/);
     if (m) switchView(m[1]);
+    m = h.match(/^#m=([a-z0-9\-]+)$/);
+    if (m) { focusOffenseModule(m[1]); return; }
   }
 
   /** 打开第 n 条（从新到旧）告警的预分析，供深链与演示使用。 */
@@ -193,14 +196,143 @@
     switchView('alerts');
     const a = arr[Math.max(0, Math.min(arr.length - 1, n - 1))];
     if (!a) { notice('还没有告警可分析', true); return; }
-    showAnalysis({ no: a.packetNo || 0, flow: a.flowKey || '' });
+    showAnalysis({ no: a.packetNo || 0, flow: a.flowKey || '', rule: a.rule || '', ts: a.ts || 0 });
+  }
+
+  // ----------------------------------------------------------- 终端
+  let termWs = null;
+  const termHistory = [];
+  let termHistIdx = -1;
+
+  /** 直接往终端面板追加一行（不依赖 WebSocket；攻击侧输出走这里）。 */
+  function termAppend(text) {
+    termPrint(text);
+  }
+
+  function termPrint(text) {
+    const box = $('termOut');
+    if (!box) return;
+    let next = box.textContent + (box.textContent.endsWith('\n') || box.textContent === '' ? '' : '\n') + text;
+    if (next.length > 400000) next = '…（更早的输出已截断）\n' + next.slice(-300000);
+    box.textContent = next;
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function openTerminal() {
+    if (termWs && termWs.readyState <= 1) return;
+    const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/term';
+    try { termWs = new WebSocket(url); } catch (e) { notice('终端连接失败：' + e.message, true); return; }
+    termWs.onopen = () => { if ($('termState')) $('termState').textContent = '已连接'; };
+    termWs.onclose = () => {
+      if ($('termState')) $('termState').textContent = '已断开';
+      termWs = null;
+    };
+    termWs.onerror = () => { if ($('termState')) $('termState').textContent = '连接错误'; };
+    termWs.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === 'out') termPrint(m.d);
+      else if (m.t === 'need-auth') {
+        if ($('termState')) $('termState').textContent = '需要口令';
+        const saved = sessionStorage.getItem('termToken') || '';
+        if (saved) termWs.send(JSON.stringify({ t: 'auth', d: saved }));
+        else termPrint('请在下方输入终端口令（「设置」页可查看），然后点「认证」。');
+      } else if (m.t === 'auth') {
+        if ($('termState')) $('termState').textContent = m.ok ? '已认证' : '认证失败';
+        if (m.ok) {
+          termPrint('[认证通过]');
+        } else {
+          termPrint('[认证失败] ' + (m.d || '') + ' —— 可直接重试，连续 5 次会锁 5 分钟');
+          if ($('termToken')) { $('termToken').value = ''; $('termToken').focus(); }
+          sessionStorage.removeItem('termToken');
+          notice('终端口令错误，请重新输入（连续 5 次锁定 5 分钟）', true);
+        }
+      }
+    };
+  }
+
+  function termSend(line) {
+    if (!termWs || termWs.readyState !== 1) { notice('终端未连接，点「重连」', true); return; }
+    termWs.send(JSON.stringify({ t: 'in', d: line }));
+    if (line.trim()) { termHistory.push(line); termHistIdx = termHistory.length; }
+    termPrint('> ' + line);
+  }
+
+  function bindTerminal() {
+    if (!$('btnTermSend')) return;
+    $('btnTermSend').addEventListener('click', () => {
+      const el = $('termIn');
+      if (!el.value.trim()) return;
+      termSend(el.value);
+      el.value = '';
+    });
+    $('termIn').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); $('btnTermSend').click(); }
+      else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (termHistIdx > 0) { termHistIdx--; $('termIn').value = termHistory[termHistIdx] || ''; }
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (termHistIdx < termHistory.length - 1) { termHistIdx++; $('termIn').value = termHistory[termHistIdx] || ''; }
+        else { termHistIdx = termHistory.length; $('termIn').value = ''; }
+      } else if (e.key === 'c' && e.ctrlKey) {
+        e.preventDefault();
+        if (termWs && termWs.readyState === 1) termWs.send(JSON.stringify({ t: 'ctrl', d: '\u0003' }));
+      }
+    });
+    $('btnTermCtrlC').addEventListener('click', () => {
+      if (termWs && termWs.readyState === 1) termWs.send(JSON.stringify({ t: 'ctrl', d: '\u0003' }));
+    });
+    const auth = () => {
+      const v = ($('termToken') || {}).value || sessionStorage.getItem('termToken') || '';
+      if (!v) { notice('请先填终端口令', true); return; }
+      sessionStorage.setItem('termToken', v);
+      if (termWs && termWs.readyState === 1) termWs.send(JSON.stringify({ t: 'auth', d: v }));
+      else openTerminal();
+    };
+    if ($('btnTermAuth')) $('btnTermAuth').addEventListener('click', auth);
+    if ($('btnTermLock')) $('btnTermLock').addEventListener('click', async () => {
+      if (termWs && termWs.readyState === 1) termWs.send(JSON.stringify({ t: 'kill' }));
+      sessionStorage.removeItem('termToken');
+      if ($('termToken')) $('termToken').value = '';
+      if ($('termState')) $('termState').textContent = '已锁定';
+      termPrint('[已锁定] 重新连接需要再次认证');
+    });
+    $('btnTermReconnect').addEventListener('click', () => {
+      if (termWs) { try { termWs.close(); } catch (e) {} }
+      termWs = null;
+      openTerminal();
+    });
+  }
+
+  async function loadSettings() {
+    const r = await api('/api/settings');
+    if (r.error) return;
+    if ($('setEchConfig')) $('setEchConfig').value = r.echConfig || '';
+    if ($('setDnsIp')) $('setDnsIp').value = r.dnsSpoofIp || '';
+    if ($('setTermToken')) $('setTermToken').value = r.terminalToken || '';
+    if ($('setTermAllow')) $('setTermAllow').value = r.terminalAllow || '';
+    if ($('setTermIdle')) $('setTermIdle').value = r.terminalIdleSec || '600';
+  }
+
+  async function saveSettings() {
+    const body = {
+      echConfig: ($('setEchConfig') || {}).value || '',
+      dnsSpoofIp: ($('setDnsIp') || {}).value || '',
+      terminalAllow: ($('setTermAllow') || {}).value || '127.0.0.1/32,::1/128',
+      terminalIdleSec: ($('setTermIdle') || {}).value || '600'
+    };
+    const r = await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
+    if ($('setState')) $('setState').textContent = r.error ? ('保存失败：' + r.error) : '已保存';
+    if (r.error) notice(r.error, true);
   }
 
   function switchView(name) {
     state.view = name;
     document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('active', x.dataset.view === name));
     document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
-    if (name === 'help') renderOffense();
+    if (name === 'offense' || name === 'help') renderOffense();
+    if (name === 'term') openTerminal();
+    if (name === 'settings') loadSettings();
   }
 
   // ----------------------------------------------------------- UI 绑定
@@ -275,15 +407,25 @@
       if (tk) { showDetail(Number(tk.dataset.viewPacket)); return; }
       const rel = e.target.closest('[data-rel-no]');
       if (rel) { showDetail(Number(rel.dataset.relNo)); return; }
-      const ana = e.target.closest('[data-ana-no],[data-ana-flow]');
+      const ana = e.target.closest('[data-ana-no],[data-ana-flow],[data-ana-rule]');
       if (ana) {
-        showAnalysis({ no: Number(ana.dataset.anaNo || 0), flow: ana.dataset.anaFlow || '' });
+        showAnalysis({
+          no: Number(ana.dataset.anaNo || 0),
+          flow: ana.dataset.anaFlow || '',
+          rule: ana.dataset.anaRule || '',
+          ts: Number(ana.dataset.anaTs || 0)
+        });
         return;
       }
       const offStart = e.target.closest('[data-off-start]');
-      if (offStart) { offenseAction(offStart.dataset.offStart, 'start'); return; }
+      if (offStart) { offenseAction(offStart.dataset.offStart, 'start').then(() => { }); return; }
       const offStop = e.target.closest('[data-off-stop]');
-      if (offStop) { offenseAction(offStop.dataset.offStop, 'stop'); }
+      if (offStop) { offenseAction(offStop.dataset.offStop, 'stop'); return; }
+      const tgt = e.target.closest('[data-target-act]');
+      if (tgt) { targetedAttack(Number(tgt.dataset.targetNo || 0), tgt.dataset.targetAct); return; }
+      const offPlan = e.target.closest('[data-off-plan]');
+      if (offPlan) { offensePlan(offPlan.dataset.offPlan); return; }
+      if (e.target.closest('#btnOffRefresh')) { renderOffense(); }
     });
 
     $('pktRows').addEventListener('click', (e) => {
@@ -293,6 +435,20 @@
     $('queryRows').addEventListener('click', (e) => {
       const tr = e.target.closest('tr[data-no]');
       if (tr) showDetail(Number(tr.dataset.no));
+    });
+    bindTerminal();
+    if ($('btnSaveSettings')) $('btnSaveSettings').addEventListener('click', saveSettings);
+    if ($('btnRotateToken')) $('btnRotateToken').addEventListener('click', async () => {
+      const r = await api('/api/settings/terminal-token', { method: 'POST', body: '{}' });
+      if (r.error) { notice(r.error, true); return; }
+      if ($('setTermToken')) $('setTermToken').value = r.terminalToken;
+      sessionStorage.removeItem('termToken');
+      notice('已生成新口令：旧口令立即失效，请到「终端」页重新认证');
+    });
+    if ($('btnCopyToken')) $('btnCopyToken').addEventListener('click', async () => {
+      const v = ($('setTermToken') || {}).value || '';
+      try { await navigator.clipboard.writeText(v); notice('口令已复制'); }
+      catch (e) { notice('复制失败，请手动选择复制', true); }
     });
     $('drawerClose').addEventListener('click', () => { $('drawer').classList.remove('open'); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('drawer').classList.remove('open'); });
@@ -410,12 +566,32 @@
     renderKpis();
     updateLive();
     renderNotice();
-    if (state.view === 'dash') { renderChart(); renderAppBars(); renderTalkers(); renderDashAlerts(); }
+    if (state.view === 'dashboard' || state.view === 'dash') { renderChart(); renderAppBars(); renderTalkers(); renderDashAlerts(); }
     else if (state.view === 'packets') renderPackets();
     else if (state.view === 'flows') renderFlows();
     else if (state.view === 'dpi') renderDpi();
     else if (state.view === 'query') renderQuery();
     else if (state.view === 'alerts') renderAlertList();
+    else if (state.view === 'offense') {
+      const now = Date.now();
+      if (now - state.offensePollAt > 1200) {      // 节流：最多 ~0.8 次/秒
+        state.offensePollAt = now;
+        refreshOffenseLive();
+      }
+    }
+  }
+
+  /** 数值变化时闪一下：只改 class，不重排。 */
+  function bumpKpis() {
+    document.querySelectorAll('#kpis .kpi b').forEach((el) => {
+      const v = el.textContent;
+      if (el.dataset.v !== v) {
+        el.dataset.v = v;
+        el.classList.remove('bump');
+        void el.offsetWidth;          // 重置动画
+        el.classList.add('bump');
+      }
+    });
   }
 
   function renderKpis() {
@@ -429,6 +605,7 @@
       kpi((s.flows || 0).toLocaleString(), '会话数'),
       kpi((s.alerts || 0).toLocaleString(), '告警')
     ].join('');
+    bumpKpis();
   }
 
   function kpi(v, label) {
@@ -452,68 +629,118 @@
 
   // ----------------------------------------------------------- 图表
 
+  /** 刻度取整：1/2/5×10^n，保证 4 等分后刻度互不重复。 */
+  function niceMax(v) {
+    if (v <= 5) return 4;
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    const n = v / p;
+    const m = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10;
+    return m * p;
+  }
+
+  function fmtTick(v) {
+    if (v >= 1000) return (v / 1000).toFixed(v % 1000 === 0 ? 0 : 1) + 'k';
+    return Number.isInteger(v) ? String(v) : v.toFixed(1);
+  }
+
   function renderChart() {
     const canvas = $('chart');
     if (!canvas) return;
     const series = (state.stats && state.stats.series) || [];
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth || 600;
-    const h = 150;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    const h = Math.max(120, canvas.clientHeight || 150);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const padL = 34, padR = 8, padT = 10, padB = 18;
-    const iw = Math.max(10, w - padL - padR), ih = Math.max(10, h - padT - padB);
+    const padL = 40, padR = 10, padT = 12, padB = 20;
+    const iw = Math.max(10, w - padL - padR);
+    const ih = Math.max(10, h - padT - padB);
+    const rawMax = Math.max(1, ...series.map((s) => s.p || 0));
+    const maxP = niceMax(rawMax);          // 刻度取整到 1/2/5×10^n，读数更稳
 
-    ctx.strokeStyle = '#16202f';
+    // 网格 + 纵轴刻度（工程图纸感：细线、等宽小字）
+    ctx.font = '9px "Cascadia Mono", Consolas, monospace';
+    ctx.textBaseline = 'middle';
     ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
       const y = padT + (ih * i) / 4;
-      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
-    }
-
-    const maxB = Math.max(1, ...series.map((s) => s.b || 0));
-    const maxP = Math.max(1, ...series.map((s) => s.p || 0));
-
-    // 字节面积
-    if (series.length > 1) {
-      const grad = ctx.createLinearGradient(0, padT, 0, padT + ih);
-      grad.addColorStop(0, 'rgba(167,139,250,.35)');
-      grad.addColorStop(1, 'rgba(167,139,250,.02)');
+      ctx.strokeStyle = i === 4 ? '#3a3a3a' : '#232323';
       ctx.beginPath();
-      series.forEach((s, i) => {
-        const x = padL + (iw * i) / (series.length - 1);
-        const y = padT + ih - (ih * (s.b || 0)) / maxB;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.lineTo(padL + iw, padT + ih);
-      ctx.lineTo(padL, padT + ih);
-      ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      // 包速率折线
-      ctx.beginPath();
-      series.forEach((s, i) => {
-        const x = padL + (iw * i) / (series.length - 1);
-        const y = padT + ih - (ih * (s.p || 0)) / maxP;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.strokeStyle = '#22d3ee';
-      ctx.lineWidth = 1.6;
+      ctx.moveTo(padL, y + 0.5);
+      ctx.lineTo(w - padR, y + 0.5);
       ctx.stroke();
+      const val = (maxP * (4 - i)) / 4;
+      ctx.fillStyle = '#7d7a72';
+      ctx.textAlign = 'right';
+      ctx.fillText(fmtTick(val), padL - 6, y);
+    }
+    // 横轴刻度：0/30/60 秒
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#7d7a72';
+    [0, 0.5, 1].forEach((f) => {
+      const x = padL + iw * f;
+      ctx.strokeStyle = '#232323';
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, padT);
+      ctx.lineTo(x + 0.5, padT + ih);
+      ctx.stroke();
+      ctx.fillText(f === 0 ? '60s' : f === 0.5 ? '30s' : '0', x, padT + ih + 10);
+    });
+
+    const hasData = series.some((x) => (x.p || 0) > 0 || (x.b || 0) > 0);
+    if (series.length < 2 || !hasData) {
+      // 空态：给一条中线提示，而不是一块纯黑
+      ctx.fillStyle = '#6f6c64';
+      ctx.textAlign = 'center';
+      ctx.font = '10px "Cascadia Mono", Consolas, monospace';
+      ctx.fillText('等待流量 · 开始抓包或回放 pcap 后出现曲线', padL + iw / 2, padT + ih / 2);
+      $('rateTag').textContent = '0 pps';
+      return;
     }
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = '9px ui-monospace, monospace';
-    ctx.fillText(String(maxP), 2, padT + 8);
-    ctx.fillText('0', 18, padT + ih);
-    ctx.fillText('60s 前', padL, h - 4);
-    ctx.fillText('现在', w - 34, h - 4);
-    const last = series[series.length - 1] || { p: 0, b: 0 };
+    // 字节面积（信号黄淡填充）
+    const maxB = Math.max(1, ...series.map((s) => s.b || 0));
+    ctx.beginPath();
+    series.forEach((s, i) => {
+      const x = padL + (iw * i) / (series.length - 1);
+      const y = padT + ih - (ih * (s.b || 0)) / maxB;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.lineTo(padL + iw, padT + ih);
+    ctx.lineTo(padL, padT + ih);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, padT, 0, padT + ih);
+    grad.addColorStop(0, 'rgba(255,250,0,.18)');
+    grad.addColorStop(1, 'rgba(255,250,0,.01)');
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // 包速率折线（信号黄实线）
+    ctx.beginPath();
+    series.forEach((s, i) => {
+      const x = padL + (iw * i) / (series.length - 1);
+      const y = padT + ih - (ih * (s.p || 0)) / maxP;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = '#fffa00';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // 末点标记
+    const last = series[series.length - 1];
+    const lx = padL + iw;
+    const ly = padT + ih - (ih * (last.p || 0)) / maxP;
+    ctx.fillStyle = '#fffa00';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
     $('rateTag').textContent = `${last.p || 0} pps · ${humanBytes(last.b || 0)}/s`;
   }
 
@@ -546,7 +773,9 @@
   function alertCard(a) {
     const sev = a.severity || 'low';
     const label = sev === 'high' ? '高危' : sev === 'medium' ? '中危' : '低危';
-    const focus = a.packetNo ? `data-ana-no="${a.packetNo}"` : `data-ana-flow="${esc(a.flowKey || '')}"`;
+    const focus = a.packetNo
+      ? `data-ana-no="${a.packetNo}"`
+      : `data-ana-rule="${esc(a.rule || '')}" data-ana-ts="${a.ts || 0}"`;
     return `<div class="alert ${esc(sev)}">
       <div class="hd"><span class="chip ${esc(sev)}">${label}</span>
         <b>${esc(a.title || a.rule)}</b>
@@ -611,16 +840,25 @@
       body.innerHTML = `<div class="notice warn">${esc(d.error)}</div>`;
     } else {
       const kv = [];
-      const add = (k, v) => { if (v !== '' && v !== null && v !== undefined && v !== -1) kv.push(`<div class="k">${k}</div><div class="v">${esc(v)}</div>`); };
+      const add = (k, v) => {
+        if (v === '' || v === null || v === undefined || v === -1) return;
+        kv.push(`<div class="k">${esc(k)}</div><div class="v">${esc(String(v))}</div>`);
+      };
+      const sec = (t) => kv.push(`<div class="kv-sec">${esc(t)}</div>`);
+
+      sec('基本');
       add('时间', timeOf(d.ts));
       add('长度', d.len + ' 字节（捕获 ' + d.capLen + '）');
+      sec('链路层');
       add('链路层', d.link);
       add('源 MAC', d.ethSrc);
       add('目的 MAC', d.ethDst);
       add('VLAN', d.vlan);
+      sec('网络层');
       add('IP 版本', d.ipVersion);
       add('源地址', d.src + (d.sport ? ':' + d.sport : ''));
       add('目的地址', d.dst + (d.dport ? ':' + d.dport : ''));
+      sec('传输层');
       add('传输层', d.proto);
       add('TTL / Hop', d.ttl);
       add('TCP 标志', d.flags);
@@ -630,6 +868,7 @@
       add('UDP 长度', d.udpLen);
       add('ICMP 类型', d.icmpType);
       add('载荷长度', d.payloadLen + (d.payloadTruncated ? '（截断）' : ''));
+      sec('应用层');
       add('应用层', d.app);
       add('会话键', d.flowKey);
 
@@ -656,6 +895,22 @@
         <div class="ana-actions">
           <button class="btn primary" data-ana-no="${no}">生成预分析</button>
           <span class="ana-sub">基于该报文的流状态、DPI 字段与相关报文给出结论</span>
+        </div>
+        <div class="ana-sec">
+          <h4>攻击侧动作（对这条流）</h4>
+          <div class="ana-actions" style="margin-top:0;flex-wrap:wrap">
+            <button class="btn" data-target-act="scan" data-target-no="${no}">端口扫描 ${esc(String(d.dst || ''))}:${esc(String(d.dport || ''))}</button>
+            <button class="btn" data-target-act="http" data-target-no="${no}"
+              ${String(d.app || '').toUpperCase().includes('HTTP') ? '' : 'disabled'}>HTTP 重放</button>
+            <button class="btn" data-target-act="http-session" data-target-no="${no}"
+              ${String(d.app || '').toUpperCase().includes('HTTP') ? '' : 'disabled'}>会话重放（Cookie）</button>
+            <button class="btn" data-target-act="dns" data-target-no="${no}">DNS 投毒</button>
+            <button class="btn" data-target-act="ech" data-target-no="${no}">ECH 探测</button>
+            <button class="btn danger" data-target-act="arp" data-target-no="${no}">ARP 中间人</button>
+          </div>
+          <div class="ana-sub" style="margin-top:6px">
+            调用攻击侧对应模块，结果在「攻击侧」页可见；缺外部工具的模块会直接提示。
+          </div>
         </div>`;
     }
     drawer.classList.add('open');
@@ -673,6 +928,8 @@
     const q = new URLSearchParams();
     if (params.no) q.set('no', params.no);
     if (params.flow) q.set('flow', params.flow);
+    if (params.rule) q.set('rule', params.rule);
+    if (params.ts) q.set('ts', params.ts);
     openDrawer('初步预分析', '<div class="muted">正在分析…</div>');
     const a = await api('/api/analysis?' + q.toString());
     if (a.error) { openDrawer('初步预分析', `<div class="notice warn">${esc(a.error)}</div>`); return; }
@@ -750,29 +1007,162 @@
 
   // ----------------------------------------------------------- 攻击侧面板
 
-  async function renderOffense() {
-    const tbody = $('offenseRows');
-    if (!tbody) return;
+  /** #m=<id>：切到攻击侧并高亮/滚动到指定模块。 */
+  async function focusOffenseModule(id) {
+    switchView('offense');
+    await renderOffense();
+    const card = document.querySelector('.off-card[data-mod="' + CSS.escape(id) + '"]');
+    if (!card) { notice('没有找到模块：' + id, true); return; }
+    document.querySelectorAll('.off-card.focus').forEach((c) => c.classList.remove('focus'));
+    card.classList.add('focus');
+    card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  /** 停留在攻击侧时只更新状态/指标/控制台，不重建整块 DOM。 */
+  async function refreshOffenseLive() {
+    const grid = $('offenseGrid');
+    if (!grid) return;
     const r = await api('/api/offense');
     const mods = r.modules || [];
-    if (!mods.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty">无模块</td></tr>'; return; }
-    tbody.innerHTML = mods.map((m) => {
+    if (!mods.length) return;
+    mods.forEach((m) => {
+      const card = grid.querySelector('.off-card[data-mod="' + CSS.escape(m.id) + '"]');
+      if (!card) return;
       const st = m.status || 'disabled';
-      const cls = st === 'running' ? 'high' : st === 'ready' ? 'medium' : 'low';
-      const label = { running: '运行中', ready: '就绪', unavailable: '缺工具', disabled: '未启用', stopped: '已停止' }[st] || st;
-      const btn = st === 'running'
-        ? `<button class="btn danger" data-off-stop="${esc(m.id)}">停止</button>`
-        : `<button class="btn" data-off-start="${esc(m.id)}" ${st === 'ready' ? '' : 'disabled'}>启动</button>`;
-      return `<tr>
-        <td><b>${esc(m.name || m.id)}</b><div class="ana-sub mono">${esc(m.id)} · 风险 ${esc(m.risk || '-')}</div></td>
-        <td><span class="chip ${cls}">${label}</span></td>
-        <td>${esc(m.requires || '')}<div class="ana-sub">${esc(m.tool || m.reason || '')}</div></td>
-        <td>${btn}</td></tr>`;
-    }).join('');
-    const running = mods.find((m) => (m.output || []).length);
-    if (running && $('offenseOut')) {
-      $('offenseOut').textContent = (running.output || []).slice(-12).join('\n') || '（暂无输出）';
+      const pair = OFF_STATUS[st] || ['low', st];
+      const chip = card.querySelector('.chip');
+      if (chip) { chip.textContent = pair[1]; chip.className = 'chip ' + pair[0]; }
+      card.classList.toggle('running', st === 'running');
+      const metric = [
+        m.lines != null ? 'lines ' + m.lines : '',
+        m.dropped ? 'dropped ' + m.dropped : '',
+        m.elapsedMs ? 'elapsed ' + (m.elapsedMs / 1000).toFixed(1) + 's' : '',
+        m.progress ? 'progress ' + m.progress : '',
+      ].filter(Boolean).join(' \u00b7 ');
+      const bar = card.querySelector('.bar i');
+      if (bar && m.progress && String(m.progress).includes('/')) {
+        const parts = String(m.progress).split('/');
+        bar.style.width = Math.min(100, Math.round((Number(parts[0]) / Math.max(1, Number(parts[1]))) * 100)) + '%';
+      }
+      const mx = card.querySelector('.metric');
+      if (mx) mx.textContent = metric || '-';
+    });
+    const withOut = mods.filter((m) => (m.output || []).length);
+    const pick = withOut.find((m) => m.status === 'running') || withOut[withOut.length - 1];
+    if ($('offenseOut')) {
+      $('offenseOut').textContent = pick
+        ? '# ' + pick.id + ' \u00b7 ' + pick.status + '\n' + (pick.output || []).slice(-60).join('\n')
+        : '\uff08\u542f\u52a8\u6a21\u5757\u540e\u8fd9\u91cc\u663e\u793a\u8f93\u51fa\uff09';
     }
+  }
+
+  const OFF_STATUS = {
+    running: ['running', '运行中'],
+    ready: ['ready', '就绪'],
+    unavailable: ['unavail', '缺工具'],
+    disabled: ['disabled', '未启用'],
+    stopped: ['stopped', '已停止'],
+  };
+
+  async function renderOffense() {
+    const grid = $('offenseGrid');
+    if (!grid) return;
+    const r = await api('/api/offense');
+    const mods = r.modules || [];
+    if (!mods.length) {
+      grid.innerHTML = '<div class="empty">无模块（未启用攻击侧？启动时加 --offense）</div>';
+      return;
+    }
+    grid.innerHTML = mods.map((m, i) => {
+      const st = m.status || 'disabled';
+      const [cls, label] = OFF_STATUS[st] || ['low', st];
+      const pct = m.progress && String(m.progress).includes('/')
+        ? Math.min(100, Math.round((Number(String(m.progress).split('/')[0]) /
+            Math.max(1, Number(String(m.progress).split('/')[1]))) * 100))
+        : (st === 'running' ? 35 : 0);
+      const act = st === 'running'
+        ? `<button class="btn danger" data-off-stop="${esc(m.id)}">停止</button>
+           <button class="btn" data-off-plan="${esc(m.id)}">规划</button>`
+        : `<button class="btn primary" data-off-start="${esc(m.id)}" ${st === 'ready' ? '' : 'disabled'}>启动</button>
+           <button class="btn" data-off-plan="${esc(m.id)}">规划</button>`;
+      const metric = [
+        m.lines != null ? `lines ${m.lines}` : '',
+        m.dropped ? `dropped ${m.dropped}` : '',
+        m.elapsedMs ? `elapsed ${(m.elapsedMs / 1000).toFixed(1)}s` : '',
+        m.progress ? `progress ${m.progress}` : '',
+      ].filter(Boolean).join(' · ');
+      return `<div class="off-card ${st === 'running' ? 'running' : ''}" data-mod="${esc(m.id)}">
+        <div class="top">
+          <span class="code">${String(i + 1).padStart(2, '0')}</span>
+          <span class="nm">${esc(m.name || m.id)}</span>
+          <span class="chip ${cls}" style="margin-left:auto">${label}</span>
+        </div>
+        <div class="meta">${esc(m.id)} · 风险 ${esc(m.risk || '-')}</div>
+        <div class="meta">${esc(m.requires || '')}</div>
+        <div class="meta">${esc(m.tool || m.reason || '')}</div>
+        <div class="meta metric">${esc(metric || '-')}</div>
+        <div class="bar"><i style="width:${pct}%"></i></div>
+        <div class="acts">${act}</div>
+      </div>`;
+    }).join('');
+
+    // 控制台：优先显示正在运行（或最近有输出）的模块尾部
+    const withOut = mods.filter((m) => (m.output || []).length);
+    const pick = withOut.find((m) => m.status === 'running') || withOut[withOut.length - 1];
+    if ($('offenseOut')) {
+      $('offenseOut').textContent = pick
+        ? `# ${pick.id} · ${pick.status}\n` + (pick.output || []).slice(-60).join('\n')
+        : '（启动模块后这里显示输出）';
+    }
+  }
+
+  /** 检测侧选中报文 → 调攻击侧模块（scan / http / arp）。 */
+  /** 把攻击侧模块输出实时镜像到 08 终端（不依赖 WS，直接写 #termOut）。 */
+  async function mirrorModule(id, label) {
+    const box = $('termOut');
+    if (!box) return;
+    const stamp = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    termAppend(`\n──── [${stamp}] 攻击侧模块 ${label || id} 输出 ────`);
+    let seen = 0;
+    const t0 = Date.now();
+    for (;;) {
+      let m = null;
+      try {
+        const j = await api('/api/offense');
+        m = (j.modules || []).find((x) => x.id === id);
+      } catch (e) { /* 网络抖动继续等 */ }
+      if (m) {
+        const out = m.output || [];
+        if (out.length > seen) {
+          out.slice(seen).forEach((l) => termAppend('  ' + l));
+          seen = out.length;
+        }
+        if (!['running', 'starting'].includes(m.status)) break;
+      }
+      if (Date.now() - t0 > 180000) { termAppend('  （等待超时，输出可能仍在继续）'); break; }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    termAppend(`──── 输出结束（${seen} 行）· 完整记录随时可在「攻击侧」页或本页回看 ────`);
+    notice(`模块 ${label || id} 输出已结束，见「08 终端」（也可在「攻击侧」页查看）`);
+  }
+
+  async function targetedAttack(no, action) {
+    if (!no) { notice('这条记录没有报文号，无法定位', true); return; }
+    const r = await api('/api/targeted', { method: 'POST', body: JSON.stringify({ no, action }) });
+    if (r.error) { notice(r.error, true); return; }
+    notice((r.message || '已启动') + ' · 输出显示在「08 终端」', !r.ok);
+    switchView('offense');
+    renderOffense();
+    mirrorModule(r.module, r.module);
+  }
+
+  async function offensePlan(id) {
+    const r = await api('/api/offense/plan', { method: 'POST', body: JSON.stringify({ module: id }) });
+    const lines = (r.plan || r.steps || r.lines || []);
+    const body = Array.isArray(lines) && lines.length
+      ? `<pre class="console">${esc(lines.join('\n'))}</pre>`
+      : `<div class="ana-sub">${esc(r.message || r.error || '没有返回规划内容')}</div>`;
+    openDrawer('执行规划 · ' + id, body);
   }
 
   async function offenseAction(id, action) {
@@ -783,6 +1173,7 @@
     }
     const r = await api('/api/offense/' + action, { method: 'POST', body: JSON.stringify(body) });
     notice(r.message || (r.ok ? '已执行' : '执行失败'), !r.ok);
+    renderOffense();
     setTimeout(() => renderOffense(), 600);
   }
 
@@ -856,6 +1247,23 @@
       : '<tr><td colspan="2" class="empty">暂无（出现 HTTP Basic / FTP PASS / URL 口令时会显示）</td></tr>';
 
     $('ja4Rows').innerHTML = tableRows(st.ja4, 2, '暂无 TLS 握手');
+    if ($('unifiedRows')) $('unifiedRows').innerHTML = tableRows(st.unified, 3, '暂无 TCP 流量');
+    if ($('deviceRows')) {
+      const devs = st.devices || [];
+      $('deviceRows').innerHTML = devs.length
+        ? devs.map((d) => {
+            const skew = d.skewPpm ? (d.skewPpm > 0 ? '+' : '') + d.skewPpm + ' ppm' : '-';
+            return `<tr>
+            <td class="mono">${esc(d.id)}</td>
+            <td class="mono">${esc((d.ips || []).join(', ') || '-')}</td>
+            <td class="mono">${esc(skew)}</td>
+            <td class="mono">${esc(d.ipIdMode || '-')}</td>
+            <td class="mono">${esc((d.ja4 || []).join(', ') || '-')}</td>
+            <td>${(d.packets || 0).toLocaleString()}</td>
+          </tr>`;
+          }).join('')
+        : '<tr><td colspan="6" class="empty">暂无设备</td></tr>';
+    }
     $('labelRows').innerHTML = tableRows(st.labels, 3, '暂无异常特征');
     $('labelTag').textContent = String((st.labels || []).length);
 
@@ -919,10 +1327,21 @@
   }
 
   function notice(text, warn) {
-    const box = $('dashNotice');
-    if (!box) return;
     if (!text) { renderNotice(); return; }
-    box.innerHTML = `<div class="notice ${warn ? 'warn' : ''}">${esc(text)}</div>`;
+    // 浮层提示：任何页面都能看到（原来只写仪表盘的 #dashNotice，切页就看不见）
+    let host = $('toastHost');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'toastHost';
+      document.body.appendChild(host);
+    }
+    const el = document.createElement('div');
+    el.className = 'toast' + (warn ? ' warn' : '');
+    el.textContent = text;
+    host.appendChild(el);
+    setTimeout(() => el.remove(), 6000);
+    const box = $('dashNotice');
+    if (box && state.view === 'dashboard') box.innerHTML = `<div class="notice ${warn ? 'warn' : ''}">${esc(text)}</div>`;
   }
 
   boot();

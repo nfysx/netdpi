@@ -1,0 +1,141 @@
+/* ============================================================================
+   交互层（工业界面）：鼠标悬停时由透明渐变为信号黄
+   —— 不做常驻动画（不闪、不扫、不呼吸），只有指针进入/数据变化时才给反馈。
+   只动 background-color / border-color / box-shadow / transform，
+   不改变布局；prefers-reduced-motion 下全部退回瞬变。
+   ========================================================================== */
+
+:root {
+  --hover-ink: rgba(255, 250, 0, .045);
+  --hover-ink-2: rgba(255, 250, 0, .085);
+  --hover-line: rgba(255, 250, 0, .55);
+}
+
+/* 1) 面板 / 卡片：底色透明 → 淡黄，边线转信号黄，左上刻度同时点亮 */
+.card,
+.panel,
+.off-card {
+  transition: background-color .18s ease-out, border-color .18s ease-out,
+              box-shadow .18s ease-out;
+}
+.card:hover,
+.panel:hover,
+.off-card:hover {
+  background-color: color-mix(in srgb, var(--panel) 88%, #fffa00 12%);
+  border-color: var(--hover-line);
+}
+.card:hover::before,
+.panel:hover::before {
+  border-color: var(--signal);
+}
+.card:hover > h3,
+.panel:hover > h3 {
+  color: var(--fg);
+}
+
+/* 2) 攻击侧卡片：悬停时整卡抬起 1px + 角标变黄（运行中保持黄边） */
+.off-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 0 0 rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 250, 0, .18);
+}
+.off-card:hover::after {
+  border-color: var(--signal);
+}
+
+/* 3) 表格行：悬停从透明到淡黄（比原来的灰底更符合工业面板） */
+tbody tr.clickable {
+  transition: background-color .14s ease-out;
+}
+tbody tr.clickable:hover td {
+  background-color: var(--hover-ink);
+  color: var(--fg);
+  border-bottom-color: var(--hover-line);
+}
+
+/* 4) 侧栏：悬停淡黄底，选中项保持黄竖条 */
+#nav button {
+  transition: background-color .16s ease-out, color .16s ease-out;
+}
+#nav button:hover {
+  background-color: var(--hover-ink);
+  color: var(--fg);
+}
+#nav button:hover .idx { color: var(--signal); }
+
+/* 5) 按钮：透明 → 黄（主按钮直接变亮），并有 0.4s 扫光 */
+.btn {
+  position: relative;
+  overflow: hidden;
+  transition: background-color .16s ease-out, border-color .16s ease-out,
+              color .16s ease-out, transform .08s ease-out;
+}
+.btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 25%, rgba(255, 255, 255, .18) 50%, transparent 75%);
+  transform: translateX(-120%);
+  transition: transform .42s ease-out;
+  pointer-events: none;
+}
+.btn:hover::after { transform: translateX(120%); }
+.btn:hover { border-color: var(--signal); color: var(--signal); background-color: var(--hover-ink-2); }
+.btn.primary:hover { background-color: #fff94d; color: #111; }
+.btn.danger:hover { background-color: rgba(255, 77, 61, .14); }
+.btn:active { transform: translateY(1px); }
+
+/* 6) 告警卡：悬停淡黄底 + 左侧色条加亮（不再常驻脉冲） */
+.alert {
+  transition: background-color .16s ease-out, border-color .16s ease-out;
+}
+.alert:hover {
+  background-color: var(--hover-ink);
+  border-color: var(--hover-line);
+}
+
+/* 7) 抽屉里的条目、芯片：悬停轻亮 */
+.chip { transition: border-color .14s ease-out, color .14s ease-out; }
+.chip:hover { border-color: var(--signal); color: var(--signal); }
+
+/* 8) 数值变化时的一次性高亮（KPI 更新用，JS 打 bump 类） */
+@keyframes kpi-bump {
+  0%   { color: var(--signal); }
+  100% { color: inherit; }
+}
+.kpi b.bump { animation: kpi-bump .45s ease-out; }
+
+/* 9) 在线状态点：唯一的常驻动效，只表示"还连着" */
+@keyframes dot-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(75, 211, 123, .45); }
+  70%  { box-shadow: 0 0 0 6px rgba(75, 211, 123, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(75, 211, 123, 0); }
+}
+.dot.on { animation: dot-pulse 2.8s ease-out infinite; }
+
+/* 10) 运行中模块的进度条：条纹缓慢流动，表示"在跑" */
+@keyframes bar-stripes {
+  from { background-position: 0 0; }
+  to   { background-position: 20px 0; }
+}
+.off-card.running .bar i {
+  background-image: repeating-linear-gradient(
+    115deg, var(--signal) 0 8px, var(--signal-dim) 8px 16px);
+  animation: bar-stripes 1.1s linear infinite;
+}
+
+/* 系统要求减少动效：全部即时，不留动画 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .card:hover,
+  .panel:hover,
+  .off-card:hover,
+  #nav button:hover,
+  .alert:hover {
+    background-color: var(--hover-ink);
+  }
+}

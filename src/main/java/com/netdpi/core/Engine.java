@@ -394,6 +394,24 @@ public final class Engine {
         return alerts.recent(200);
     }
 
+    /** 告警引擎（外部模块的告警也从这里入列）。 */
+    public Alerts.Engine alerts() {
+        return alerts;
+    }
+
+    /** 外部模块告警没有报文号，按「规则 + 时间」定位（ts<=0 时取该规则最新一条）。 */
+    public Alerts.Alert findAlertByRule(String rule, long ts) {
+        if (rule == null || rule.isEmpty()) return null;
+        List<Alerts.Alert> list = alerts.recent(500);
+        Alerts.Alert hit = null;
+        for (Alerts.Alert a : list) {
+            if (!rule.equals(a.rule())) continue;
+            if (ts > 0 && a.ts() != ts) continue;
+            hit = a;
+        }
+        return hit;
+    }
+
     /** 环境基线快照（供 /api/status 或界面展示）。 */
     public Map<String, Object> baselineSnapshot() {
         return baseline.snapshot();
