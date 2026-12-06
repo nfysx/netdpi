@@ -17,6 +17,11 @@
 
 **攻击侧**
 
+- 端口扫描升级：端口表达式（`1-1024`/`22,80,443`/`1-100,8000-8100`）、默认 32 线程并发、open 端口读 banner 或发 `HEAD /` 取 `Server` 头；
+  连上但无响应记为 `open?`，全部端口可连时提示代理接管；定向扫描 = 该报文端口 + 设置页附带端口。
+- 新增**扫描画像**：每次扫描落一条记录（目标/端口范围/计数/判定/耗时），判定分 `proxy-intercepted`、`all-filtered`、
+  `service-discovery`、`open-heavy`、`broad-scan`；存 `data/scan-profiles.tsv`，`GET /api/scan-profiles` 读取，攻击侧页有表格。
+
 - 默认开启（`--no-offense` 关闭），解决「攻击侧启动键点不动」。
 - 新增 `flow-http` 定向重放：单条请求重放 + 会话重放（`b64list`，一条连接顺序发，Cookie 罐，响应支持 chunked / Content-Length / EOF 三种解析）。
 - 新增 `POST /api/targeted`：报文详情六个按钮（扫描 / HTTP 重放 / 会话重放 / DNS 投毒 / ECH 探测 / ARP 中间人）。

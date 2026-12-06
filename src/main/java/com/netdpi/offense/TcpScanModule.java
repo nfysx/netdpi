@@ -98,6 +98,8 @@ final class TcpScanModule extends JavaModule {
         AtomicInteger closed = new AtomicInteger();
         AtomicInteger timeouts = new AtomicInteger();
         AtomicInteger uncertain = new AtomicInteger();
+        java.util.concurrent.ConcurrentLinkedQueue<Integer> openPorts =
+                new java.util.concurrent.ConcurrentLinkedQueue<>();
         AtomicInteger done = new AtomicInteger();
         int logLimit = Math.min(total, MAX_PORT_LINES);
         AtomicInteger logged = new AtomicInteger();
@@ -113,8 +115,10 @@ final class TcpScanModule extends JavaModule {
                     String line = probe(host, port, timeout, banner);
                     boolean isUncertain = line.startsWith("open?");
                     boolean isOpen = line.startsWith("open") && !isUncertain;
-                    if (isOpen) open.incrementAndGet();
-                    else if (isUncertain) uncertain.incrementAndGet();
+                    if (isOpen) {
+                        open.incrementAndGet();
+                        openPorts.add(port);
+                    } else if (isUncertain) uncertain.incrementAndGet();
                     else if (line.startsWith("timeout")) timeouts.incrementAndGet();
                     else closed.incrementAndGet();
                     if (isOpen || isUncertain || (verbose && logged.get() < logLimit)) {
@@ -153,6 +157,12 @@ final class TcpScanModule extends JavaModule {
             log("（closed/timeout 共 " + (closed.get() + timeouts.get())
                     + " 个未逐条打印；需要全量明细可传 verbose=true）");
         }
+        java.util.List<Integer> openList = new java.util.ArrayList<>(openPorts);
+        java.util.Collections.sort(openList);
+        ScanProfile.Result profile = ScanProfile.record(host, brief(ports), total, open.get(),
+                uncertain.get(), closed.get(), timeouts.get(), elapsed, openList);
+        log("画像：" + profile.verdict() + " — " + ScanProfile.verdictText(profile.verdict())
+                + "（已存 data/scan-profiles.tsv，" + profile.ts() + "）");
         if (open.get() == 0 && uncertain.get() == 0) {
             log("（没有开放端口：目标可能全过滤、或本机防火墙拦截了 SYN 响应）");
         }

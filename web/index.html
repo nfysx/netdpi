@@ -279,6 +279,23 @@
           </div>
           <div class="col-12">
             <div class="panel">
+              <h3>扫描画像（最近 20 次端口扫描）<span class="count" id="scanProfileCount"></span></h3>
+              <div class="table-wrap" style="max-height:260px">
+                <table>
+                  <thead><tr><th>时间</th><th>目标</th><th>端口</th><th>总数</th><th>open</th><th>open?</th>
+                    <th>closed</th><th>timeout</th><th>判定</th><th>耗时</th></tr></thead>
+                  <tbody id="scanProfileRows"><tr><td colspan="10" class="empty">还没有扫描记录</td></tr></tbody>
+                </table>
+              </div>
+              <div class="ana-sub" style="margin-top:6px">
+                判定规则：proxy-intercepted（全都连上但无响应，疑似代理接管）/ all-filtered（全都连不上）/
+                service-discovery（少量开放）/ open-heavy（开放过半，像服务主机）/ broad-scan（≥100 端口且开放很少）。
+                记录追加到 <code>data/scan-profiles.tsv</code>。
+              </div>
+            </div>
+          </div>
+          <div class="col-12">
+            <div class="panel">
               <h3>模块输出（最后 200 行）</h3>
               <pre class="console" id="offenseOut">（启动模块后这里显示输出）</pre>
             </div>

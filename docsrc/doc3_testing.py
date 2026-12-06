@@ -234,6 +234,8 @@ def build(pages=None, out=None):
          "审计出现 stop(killed=1 lines=1200) 与 timeout(2s)，状态 stopped", "通过"],
         ["密码学-3", "SipHash-2-4 对标准向量（空串 / 0x00）", "两个向量逐位一致",
          "empty=726fdb47dd0e0e31，0x00=74f839c593dc67fd；16 万随机串 0 碰撞", "通过"],
+        ["定向-7", "连续两次扫描后查 /api/scan-profiles 与攻击侧表格", "每次扫描落一条画像，判定与计数一致",
+         "127.0.0.1 1-60,9140 → service-discovery（open=1，376ms）；公网 IP 22,80 → proxy-intercepted（open?=2，917ms）", "通过"],
         ["定向-6", "定向「端口扫描」扫该报文端口 + 常见端口", "多端口并发扫描，open 带指纹，连上无响应标 open?",
          "本机：open 127.0.0.1:9130 HTTP/1.1 200 OK（1/41）；公网 IP：open?=2 并提示代理接管", "通过"],
         ["定向-5", "会话重放对 chunked 响应", "第一条 chunked 之后第二条仍对齐",

@@ -153,6 +153,9 @@ def build(pages=None, out=None):
         ["FR-18", "攻击侧模块", "9 个模块：5 个纯 Java 内置（TCP 连接扫描（多端口/并发/指纹）、定向与会话 HTTP 重放、DNS 隧道模拟、ECH 差分探测）"
          "+ 4 个外部工具封装（tcpreplay、ARP 中间人、DNS 伪造、Wi-Fi 握手采集）；默认启用，统一规划/启动/停止，动作写审计",
          "默认即 enabled=true；纯 Java 模块无需外部工具即可 start→stop 并有输出；外部模块在工具就绪时能拿到 pid", "可选"],
+        ["FR-21", "扫描画像", "每次端口扫描记录目标、端口范围、open/open?/closed/timeout、耗时，并按结果给出判定："
+         "proxy-intercepted / all-filtered / service-discovery / open-heavy / broad-scan；落盘 data/scan-profiles.tsv 并可查询",
+         "攻击侧页表格能看到历史扫描与判定，接口 /api/scan-profiles 返回同样内容", "应该"],
         ["FR-19", "检测侧定向攻击", "报文详情内对选中的那条流发起：端口扫描、HTTP 重放、会话重放（Cookie 罐）、DNS 投毒、ECH 探测、ARP 中间人；"
          "模块输出实时镜像到 08 终端，结束给出提示", "六个动作均可一键触发且能在终端看到该模块输出", "可选"],
         ["FR-20", "网页终端与设置", "08 终端：口令 + CIDR 白名单 + 认证窗口 + 失败锁定 + 空闲回收 + 审计；09 设置：ECHConfig、"

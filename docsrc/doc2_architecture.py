@@ -307,6 +307,24 @@ def build(pages=None, out=None):
     ], widths=[3.6, 3.4, 9.6], cap="表 3-13  设置项", size=8.5, center_cols=[0])
     p(doc, "设置存服务端而不是 localStorage：ECH 探测由后端发起，配置必须后端可读；也避免把可能带隐私含义的值写进浏览器存储。")
 
+    h2(doc, "3.14  扫描画像")
+    p(doc, "扫描画像回答「这次扫描像什么」：把一次扫描的计数关系固化成一条记录，供回溯与对比，而不是只看最后一行 open=N。")
+    table(doc, ["判定", "条件", "含义 / 后续动作"], [
+        ["proxy-intercepted", "uncertain == total", "全都「连上但无响应」，多为代理或中间设备接管；提示结论不可信，换直连网络复核"],
+        ["all-filtered", "open == 0 且 uncertain == 0", "全部未连上：过滤、防火墙拦 SYN 或目标不存在"],
+        ["service-discovery", "open/total ≤ 20%", "少量端口开放，像正常的服务探测"],
+        ["open-heavy", "open/total > 50%", "开放过半，更像服务主机而不是扫描行为"],
+        ["broad-scan", "total ≥ 100 且开放很少", "大范围、低命中，典型端口扫描"],
+    ], widths=[3.4, 4.2, 9.0], cap="表 3-14  扫描画像判定规则", size=8.5, center_cols=[0])
+    table(doc, ["项", "实现"], [
+        ["数据结构", "ScanProfile.Result：ts / target / ports / total / open / uncertain / closed / timeout / verdict / elapsedMs / openList"],
+        ["落盘", "data/scan-profiles.tsv，一行一次扫描；超过 500 行只保留最近 300 行，避免长跑无界增长"],
+        ["入口", "tcp-scan 结束时自动记录并在输出里打印判定；不依赖界面"],
+        ["接口", "GET /api/scan-profiles?limit=20（上限 200），按时间倒序"],
+        ["界面", "攻击侧页「扫描画像（最近 20 次端口扫描）」表格，判定用 chip 区分严重度"],
+        ["与检测侧关系", "画像是「我方主动扫描」的记录，不写检测告警；与 PORT_SCAN 告警并列时可对照「谁在扫」与「我方扫了什么」"],
+    ], widths=[3.0, 12.4], cap="表 3-15  扫描画像实现", size=8.5, center_cols=[0])
+
     h2(doc, "3.9  预分析引擎")
     p(doc, "预分析把“命中一条规则”升级成“一份能自证的分析”。它不调用任何模型、不联网，而是用规则知识库 + 真实观测字段拼装结论，"
            "因此离线可用、结论可复现，且每条依据都能落到具体报文序号。")

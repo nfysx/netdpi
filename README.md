@@ -184,7 +184,23 @@ closed/timeout 只汇总、`verbose=true` 才逐条打印。
 
 会话重放的响应解析覆盖 `chunked` / `Content-Length` / 读到 EOF 三种情况，chunked 不会让下一条响应错位。
 
-### 6.2 输出与审计
+### 6.2 扫描画像
+
+每次 `tcp-scan` 结束都会记一条画像：谁扫、扫了多大范围、结果像什么。判定只看本次扫描的相对关系：
+
+| verdict | 条件 | 含义 |
+| --- | --- | --- |
+| `proxy-intercepted` | 全部端口「连上但无响应」 | 代理/中间设备接管，扫描结论不可信 |
+| `all-filtered` | open=open?=0 | 全被过滤或防火墙拦 SYN 响应 |
+| `service-discovery` | 开放比例 ≤20% | 少量开放，像服务探测 |
+| `open-heavy` | 开放比例 >50% | 像服务主机而不是扫描 |
+| `broad-scan` | 端口数 ≥100 且开放很少 | 典型端口扫描 |
+
+- 存储：`data/scan-profiles.tsv`（一行一次，超过 500 行只留最近 300 行）
+- 接口：`GET /api/scan-profiles?limit=20`
+- 界面：攻击侧页底部「扫描画像（最近 20 次端口扫描）」表格，判定用彩色 chip 标出
+
+### 6.3 输出与审计
 
 - 模块输出实时**镜像到 08 终端**，结束时补一行 `──── 输出结束（N 行）────`，右下角浮层提示去哪看。
 - 每行输出过 `FindingsBridge`：可达目标→`RECON_FINDING`，模板命中→`VULN_FINDING`，认证材料→`CRED_CAPTURE`，与规则告警同列。

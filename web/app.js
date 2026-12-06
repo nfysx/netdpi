@@ -332,7 +332,7 @@
     state.view = name;
     document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('active', x.dataset.view === name));
     document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
-    if (name === 'offense' || name === 'help') renderOffense();
+    if (name === 'offense' || name === 'help') { renderOffense(); renderScanProfiles(); }
     if (name === 'term') openTerminal();
     if (name === 'settings') loadSettings();
   }
@@ -1065,6 +1065,31 @@
     disabled: ['disabled', '未启用'],
     stopped: ['stopped', '已停止'],
   };
+
+  async function renderScanProfiles() {
+    if (!$('scanProfileRows')) return;
+    const rows = await api('/api/scan-profiles?limit=20');
+    if (!Array.isArray(rows)) return;
+    const chip = (v) => {
+      const cls = v === 'proxy-intercepted' ? 'high' : (v === 'all-filtered' ? 'medium' : 'low');
+      return `<span class="chip ${cls}">${esc(v)}</span>`;
+    };
+    $('scanProfileRows').innerHTML = rows.length
+      ? rows.map((r) => `<tr>
+          <td class="mono">${esc(r.ts)}</td>
+          <td class="mono">${esc(r.target)}</td>
+          <td class="mono">${esc(r.ports)}</td>
+          <td>${r.total}</td>
+          <td>${r.open}</td>
+          <td>${r.uncertain}</td>
+          <td>${r.closed}</td>
+          <td>${r.timeout}</td>
+          <td>${chip(r.verdict)}</td>
+          <td class="mono">${r.elapsedMs} ms</td>
+        </tr>`).join('')
+      : '<tr><td colspan="10" class="empty">还没有扫描记录</td></tr>';
+    if ($('scanProfileCount')) $('scanProfileCount').textContent = rows.length ? rows.length + ' 条' : '';
+  }
 
   async function renderOffense() {
     const grid = $('offenseGrid');

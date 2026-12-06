@@ -708,6 +708,24 @@ public final class WebServer implements Closeable {
                     Terminal.auditEvent("local", "token-rotate", "口令已重新生成");
                     return Resp.json(Map.of("ok", true, "terminalToken", Settings.terminalToken()));
                 }
+                case "/api/scan-profiles" -> {
+                    int limit = 20;
+                    String q = req.path.contains("?") ? req.path.substring(req.path.indexOf('?') + 1) : "";
+                    for (String kv : q.split("&")) {
+                        if (kv.startsWith("limit=")) {
+                            try {
+                                limit = Math.max(1, Math.min(200, Integer.parseInt(kv.substring(6))));
+                            } catch (NumberFormatException ignore) {
+                            }
+                        }
+                    }
+                    java.util.List<Object> rows = new java.util.ArrayList<>();
+                    for (com.netdpi.offense.ScanProfile.Result r
+                            : com.netdpi.offense.ScanProfile.recent(limit)) {
+                        rows.add(r.toMap());
+                    }
+                    return Resp.json(rows);
+                }
                 case "/api/settings" -> {
                     if ("GET".equals(req.method)) return Resp.json(settingsView());
                     Map<String, String> patch = Json.flatParse(new String(req.body, StandardCharsets.UTF_8));
