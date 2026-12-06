@@ -309,6 +309,7 @@
     if (r.error) return;
     if ($('setEchConfig')) $('setEchConfig').value = r.echConfig || '';
     if ($('setDnsIp')) $('setDnsIp').value = r.dnsSpoofIp || '';
+    if ($('setScanPorts')) $('setScanPorts').value = r.scanExtraPorts || '';
     if ($('setTermToken')) $('setTermToken').value = r.terminalToken || '';
     if ($('setTermAllow')) $('setTermAllow').value = r.terminalAllow || '';
     if ($('setTermIdle')) $('setTermIdle').value = r.terminalIdleSec || '600';
@@ -318,6 +319,7 @@
     const body = {
       echConfig: ($('setEchConfig') || {}).value || '',
       dnsSpoofIp: ($('setDnsIp') || {}).value || '',
+      scanExtraPorts: ($('setScanPorts') || {}).value || '',
       terminalAllow: ($('setTermAllow') || {}).value || '127.0.0.1/32,::1/128',
       terminalIdleSec: ($('setTermIdle') || {}).value || '600'
     };
@@ -899,7 +901,7 @@
         <div class="ana-sec">
           <h4>攻击侧动作（对这条流）</h4>
           <div class="ana-actions" style="margin-top:0;flex-wrap:wrap">
-            <button class="btn" data-target-act="scan" data-target-no="${no}">端口扫描 ${esc(String(d.dst || ''))}:${esc(String(d.dport || ''))}</button>
+            <button class="btn" data-target-act="scan" data-target-no="${no}">端口扫描 ${esc(String(d.dst || ''))}:${esc(String(d.dport || ''))} + 常见端口</button>
             <button class="btn" data-target-act="http" data-target-no="${no}"
               ${String(d.app || '').toUpperCase().includes('HTTP') ? '' : 'disabled'}>HTTP 重放</button>
             <button class="btn" data-target-act="http-session" data-target-no="${no}"

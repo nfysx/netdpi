@@ -155,7 +155,7 @@ curl -X POST http://127.0.0.1:8770/api/offense/start -H "Content-Type: applicati
 
 | id | 名称 | 类型 | 用来验证 | 默认参数 |
 | --- | --- | --- | --- | --- |
-| `tcp-scan` | TCP 连接扫描 | 纯 Java | `PORT_SCAN` | `127.0.0.1` 1–200 端口，80ms |
+| `tcp-scan` | TCP 连接扫描 | 纯 Java | `PORT_SCAN` | `127.0.0.1` 1–200 端口，80ms，32 线程；open 端口读 banner / 发 HEAD |
 | `flow-http` | 定向 HTTP / 会话重放 | 纯 Java | `KEYWORD_HIT`、`CLEARTEXT_CRED` | 由报文传入 host/port/载荷 |
 | `http-replay` | 批量 HTTP 重放 | 纯 Java | 明文规则复现 | 需要含明文 HTTP 的 pcap |
 | `dns-tunnel` | DNS 隧道模拟 | 纯 Java | `DNS_TUNNEL` | 向 `127.0.0.1:53` 发长随机子域 |
@@ -171,12 +171,16 @@ curl -X POST http://127.0.0.1:8770/api/offense/start -H "Content-Type: applicati
 
 | 按钮 | 模块 | 参数来源 |
 | --- | --- | --- |
-| 端口扫描 | `tcp-scan` | 目的 IP + 目的端口 |
+| 端口扫描 | `tcp-scan` | 目的 IP + 目的端口 + 设置页「附带端口」（默认 21,22,23,80,443,445,3306,3389,8080,8443），多端口并发 |
 | HTTP 重放 | `flow-http` | 该报文原始请求字节 |
 | 会话重放（Cookie） | `flow-http`（`b64list`） | 同一流所有请求按序发，一条 TCP 连接，带 Cookie 罐 |
 | DNS 投毒 | `dns-spoof` | 该流域名 + 设置页伪造 IP |
 | ECH 探测 | `ech-probe` | 目的 IP:端口 + SNI |
 | ARP 中间人 | `arp-mitm` | 客户端 IP ↔ 服务器 IP |
+
+端口扫描输出：每个 open 端口一行并尽量带指纹（banner 或 `HEAD /` 的 Server 头）；
+连上但没有任何响应标为 `open?`（通常是本机被代理/中间设备接管，connect 成功不代表目标真的开放），
+closed/timeout 只汇总、`verbose=true` 才逐条打印。
 
 会话重放的响应解析覆盖 `chunked` / `Content-Length` / 读到 EOF 三种情况，chunked 不会让下一条响应错位。
 

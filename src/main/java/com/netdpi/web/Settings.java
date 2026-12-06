@@ -62,6 +62,12 @@ public final class Settings {
         return load().getOrDefault("echConfig", "");
     }
 
+    /** 定向「端口扫描」时，除报文自身端口外一起扫的常见端口。 */
+    public static String scanExtraPorts() {
+        return load().getOrDefault("scanExtraPorts",
+                "21,22,23,80,443,445,3306,3389,8080,8443");
+    }
+
     public static String dnsSpoofIp() {
         return load().getOrDefault("dnsSpoofIp", "10.0.0.1");
     }

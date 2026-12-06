@@ -257,7 +257,7 @@ def build(pages=None, out=None):
     h2(doc, "3.11  攻击侧模块")
     p(doc, "`com.netdpi.offense` 提供 9 个可执行模块，分两类、共用同一套接口与审计，默认启用（--no-offense 关闭）：")
     table(doc, ["类型", "模块", "实现方式", "依赖"], [
-        ["纯 Java 内置", "TCP 连接扫描 tcp-scan", "Socket connect 逐端口探测，只统计 open/closed", "无"],
+        ["纯 Java 内置", "TCP 连接扫描 tcp-scan", "多端口表达式、默认 32 线程并发；open 端口读 banner 或发 HEAD 取 Server 头；连上但无响应记为 open? 并提示代理接管", "无"],
         ["纯 Java 内置", "HTTP 请求重放 http-replay", "从 pcap 提取明文请求，按 Host 重建连接并写入", "无"],
         ["纯 Java 内置", "ECH 主动探测 ech-probe", "差分发 plain / 带 ECH 扩展的 ClientHello；有配置时用 HPKE 封装内层", "无"],
         ["纯 Java 内置", "DNS 隧道模拟 dns-tunnel", "手写 DNS 报文，向指定解析器发长随机子域查询", "无"],
@@ -271,7 +271,7 @@ def build(pages=None, out=None):
            "（启动子进程、采集输出、回收进程）。两者对外表现一致，界面与 API 不需要区分。")
     table(doc, ["要点", "实现"], [
         ["状态不写死", "unavailable（工具不在）/ ready / running / stopped，全部由运行时判定；ENABLED 由 -Dnetdpi.offense 控制（默认开）"],
-        ["参数化目标", "tcp-scan 默认 127.0.0.1，http-replay 默认 samples/demo.pcap，dns-tunnel 默认 127.0.0.1:53，避免误打外部目标"],
+        ["参数化目标", "tcp-scan 默认 127.0.0.1（端口 1-200、80ms、32 线程），http-replay 默认 samples/demo.pcap，dns-tunnel 默认 127.0.0.1:53，避免误打外部目标"],
         ["工具可覆盖", "-Dnetdpi.tool.<模块id>=路径；Windows 的 .bat/.cmd 自动用 cmd /c 包装"],
         ["生命周期", "start 返回 pid 或“已启动”；stop 先停止线程/销毁子进程再回收，输出进 200 行环形缓冲"],
         ["审计", "每次 start/stop 追加 data/offense-audit.log（时间 / 模块 / 动作 / 参数或命令行）"],

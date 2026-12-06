@@ -737,8 +737,11 @@ public final class WebServer implements Closeable {
                         case "scan" -> {
                             module = "tcp-scan";
                             args.put("target", p.dst);
-                            args.put("ports", String.valueOf(p.dport));
-                            args.put("timeoutMs", "120");
+                            String extra = Settings.scanExtraPorts();
+                            args.put("ports", extra.isBlank()
+                                    ? String.valueOf(p.dport)
+                                    : p.dport + "," + extra);
+                            args.put("timeoutMs", "150");
                         }
                         case "http" -> {
                             module = "flow-http";
